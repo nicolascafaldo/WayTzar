@@ -1,0 +1,25 @@
+# Waytzar Dark — Default Native Wayland Theme
+# Place custom themes in ~/.config/waytzar/themes/*.toml for live hot-reload
+
+name = "Waytzar Dark"
+mode = "dark"
+
+window_bg = "#111318"
+surface_bg = "#171A21"
+sidebar_bg = "#14171D"
+toolbar_bg = "#1A1E26"
+elevated_bg = "#212631"
+border = "#2A303D"
+
+text_primary = "#ECEFF4"
+text_secondary = "#A5B0C2"
+text_muted = "#727D91"
+
+accent = "#4C9AFF"
+folder_tint = "#E5B567"
+danger = "#E5534B"
+success = "#3FB950"
+
+corner_radius = 6
+window_opacity = 0.96
+row_height = 30

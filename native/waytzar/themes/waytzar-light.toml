@@ -1,0 +1,25 @@
+# Waytzar Light — High-Clarity Daylight Wayland Theme
+# Place custom themes in ~/.config/waytzar/themes/*.toml for live hot-reload
+
+name = "Waytzar Light"
+mode = "light"
+
+window_bg = "#F3F5F8"
+surface_bg = "#FFFFFF"
+sidebar_bg = "#F6F8FA"
+toolbar_bg = "#F0F2F6"
+elevated_bg = "#FFFFFF"
+border = "#D8DEE9"
+
+text_primary = "#181C24"
+text_secondary = "#4B5565"
+text_muted = "#6F7A8C"
+
+accent = "#0067C0"
+folder_tint = "#D49B35"
+danger = "#C9372C"
+success = "#1F883D"
+
+corner_radius = 6
+window_opacity = 0.98
+row_height = 30

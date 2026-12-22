@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Waytzar File Manager
+GenericName=File Manager
+Comment=Native Wayland and wlroots C++20 file manager (zero Qt/GTK)
+Exec=waytzar %u
+Icon=system-file-manager
+Terminal=false
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
+Keywords=files;folders;explorer;dolphin;wayland;xdg;
+StartupNotify=true
+StartupWMClass=org.waytzar.FileManager

@@ -1,0 +1,8 @@
+{
+  "name": "Waytzar — Native Wayland File Manager",
+  "description": "A native C++20 Linux file manager built directly on Wayland, wlroots, and XDG specifications with Windows File Explorer clarity, Dolphin power features, custom theming, and an interactive preview studio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

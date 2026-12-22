@@ -1,0 +1,37 @@
+# Reproducible Fedora 45 RPM & native binary builder for Waytzar (Podman / Docker)
+# Build RPMs on any host:
+#   podman build -f packaging/fedora45/Containerfile.fedora45 -t waytzar-fc45 .
+#   podman run --rm -v ./dist-fedora45:/out:Z waytzar-fc45
+FROM registry.fedoraproject.org/fedora:45
+
+RUN dnf5 install -y --setopt=install_weak_deps=False \
+        gcc-c++ \
+        cmake \
+        ninja-build \
+        pkgconf-pkg-config \
+        wayland-devel \
+        wayland-protocols-devel \
+        wlr-protocols-devel \
+        libxkbcommon-devel \
+        mesa-libEGL-devel \
+        mesa-libGLES-devel \
+        freetype-devel \
+        harfbuzz-devel \
+        fontconfig-devel \
+        dbus-devel \
+        libarchive-devel \
+        desktop-file-utils \
+        libappstream-glib \
+        rpm-build \
+        rpmdevtools \
+        tar \
+        gzip \
+    && dnf5 clean all
+
+WORKDIR /src/waytzar
+COPY . .
+
+RUN chmod +x scripts/build-fedora45.sh \
+    && ./scripts/build-fedora45.sh --rpm
+
+CMD ["sh", "-c", "cp -v /src/waytzar/dist-fedora45/*.rpm /out/"]
