@@ -56,7 +56,8 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.waytzar.FileManag
 appstream-util validate-relax --nonet %{buildroot}%{_datadir}/metainfo/org.waytzar.FileManager.metainfo.xml
 
 %files
-%license README.md
+%license LICENSE
+%doc README.md
 %{_bindir}/waytzar
 %{_datadir}/waytzar/
 %{_datadir}/applications/org.waytzar.FileManager.desktop
