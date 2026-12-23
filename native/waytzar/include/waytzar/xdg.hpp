@@ -94,10 +94,12 @@ public:
 private:
     void index_desktop_entries();
     void stop_theme_watcher();
+    void reconcile_theme_watches();
 
     std::vector<DesktopApp> desktop_apps_;
     void* dbus_watch_conn_{nullptr};
     int theme_inotify_fd_{-1};
+    std::vector<std::pair<int, std::filesystem::path>> theme_watches_;
     std::function<void()> on_theme_changed_;
     std::function<void(ColorScheme)> on_scheme_changed_;
 };

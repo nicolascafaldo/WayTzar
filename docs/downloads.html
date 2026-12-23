@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Waytzar — Downloads, Documentation &amp; Legal</title>
-  <meta name="description" content="Download Waytzar v1.0.0 — Native C++20 Linux Wayland/wlroots file manager with OpenGL ES 3.0 rendering, UDisks2 storage management, ModernWM live theming, and zero Qt or GTK dependencies." />
+  <meta name="description" content="Download Waytzar v1.0.0 — Native C++20 Linux Wayland/wlroots file manager with OpenGL ES 3.0 rendering, UDisks2 storage management, universal live desktop theming, and zero Qt or GTK dependencies." />
   <meta property="og:title" content="Waytzar — Native Wayland File Manager Downloads" />
   <meta property="og:description" content="Download Waytzar v1.0.0 for Fedora 45 and Linux. Native C++20, Wayland/wlroots, EGL/GLES 3.0, zero Qt or GTK dependencies. Apache-2.0 open source." />
   <meta property="og:image" content="./screenshots/waytzar-dark-overview.png" />
@@ -869,7 +869,7 @@
           <h1>Native Wayland file management, built without toolkit overhead.</h1>
           <p class="hero-lead">
             Waytzar renders directly on OpenGL ES 3.0 and EGL with FreeType2 + HarfBuzz text shaping,
-            UDisks2 D-Bus storage controls, live ModernWM and XDG Portal theming, and native Wayland drag-and-drop.
+            UDisks2 D-Bus storage controls, universal live desktop theming across GNOME, KDE, COSMIC, XFCE, ModernWM, and wlroots, and native Wayland drag-and-drop.
           </p>
           <div class="hero-actions">
             <a href="./downloads/waytzar-fedora.zip" download="waytzar-fedora.zip" class="btn btn-primary btn-lg">
@@ -886,7 +886,7 @@
             </div>
             <div class="spec-item">
               <dt>Archive Size</dt>
-              <dd>107.1 KB</dd>
+              <dd>110.9 KB</dd>
             </div>
             <div class="spec-item">
               <dt>License</dt>
@@ -931,7 +931,7 @@
             <div class="artifact-row">
               <div>
                 <div class="artifact-name">waytzar-fedora.zip</div>
-                <div class="artifact-meta tabular">107.1 KB · 24 files · Includes ./install.sh &amp; RPM spec</div>
+                <div class="artifact-meta tabular">110.9 KB · 24 files · Includes ./install.sh &amp; RPM spec</div>
               </div>
               <a href="./downloads/waytzar-fedora.zip" download="waytzar-fedora.zip" class="btn btn-primary">
                 Download
@@ -941,9 +941,9 @@
             <div class="checksum-box">
               <div class="checksum-head">
                 <span>SHA-256 Digest</span>
-                <button type="button" class="copy-btn" data-copy="971c43b4f815cc0328ed62a26def572ebe9b241557e37ed214b2b0838bc178bd">Copy Hash</button>
+                <button type="button" class="copy-btn" data-copy="7727a3107f7f73ab4015f50fe78f9c6206d4d86dc3cde4378f39b38e66cb2a24">Copy Hash</button>
               </div>
-              <div class="checksum-value tabular">971c43b4f815cc0328ed62a26def572ebe9b241557e37ed214b2b0838bc178bd</div>
+              <div class="checksum-value tabular">7727a3107f7f73ab4015f50fe78f9c6206d4d86dc3cde4378f39b38e66cb2a24</div>
             </div>
 
             <div class="release-links">
@@ -1097,9 +1097,9 @@ podman run --rm -v ./dist-fedora45:/out:Z waytzar-fc45</pre>
         <div class="bento-grid">
           <article class="bento-card span-7">
             <span class="bento-num">01</span>
-            <h3>Live Desktop Theme Synchronization</h3>
+            <h3>Universal Live Desktop Theme Sync</h3>
             <p>
-              Reads ModernWM <code>modernwm.config</code> presets (Solaris Crimson, Astral Cyan, Phosphor Amber, PC-98 Jade, Nordic Mono) and <code>[colors]</code> overrides, plus XDG Desktop Portal, GTK3/4 CSS, KDE <code>kdeglobals</code>, <code>qt6ct</code>, Pywal, and custom <code>.toml</code> themes with instant <code>inotify</code> hot-reload.
+              Live-syncs with GNOME, KDE Plasma (<code>kdeglobals</code> + <code>KGlobalSettings</code>), COSMIC RON themes, XFCE (<code>Xfconf</code>), Cinnamon, MATE, LXQt, <code>qt6ct</code>, ModernWM, Pywal/Wallust/Matugen, XDG Desktop Portal, <code>dconf</code>, and custom <code>.toml</code> palettes via D-Bus signals and self-healing <code>inotify</code> watches.
             </p>
           </article>
 
@@ -1153,8 +1153,8 @@ podman run --rm -v ./dist-fedora45:/out:Z waytzar-fc45</pre>
 
           <a href="./THEMING.md" class="doc-link-card">
             <div>
-              <h3>Theming &amp; Desktop Sync</h3>
-              <p>ModernWM preset mapping, Desktop Portal dark/light listeners, GTK/KDE/Pywal extractors, and custom TOML schema.</p>
+              <h3>Theming &amp; Universal Desktop Sync</h3>
+              <p>Live D-Bus &amp; self-healing inotify sync across GNOME, KDE Plasma, COSMIC, XFCE, LXQt, ModernWM, wlroots, Pywal/Wallust/Matugen, and custom TOML themes.</p>
             </div>
             <span class="doc-link-meta">docs/THEMING.md &rarr;</span>
           </a>

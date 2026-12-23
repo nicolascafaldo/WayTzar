@@ -574,9 +574,47 @@ bool extract_qtct_colors(const fs::path& config_home, ExtractedColors& out) {
     return false;
 }
 
-bool extract_pywal_colors(const fs::path& cache_home, ExtractedColors& out) {
-    const fs::path wal_json = cache_home / "wal" / "colors.json";
-    std::ifstream in(wal_json);
+std::filesystem::file_time_type latest_existing_mtime(std::initializer_list<fs::path> paths) {
+    std::error_code ec;
+    fs::file_time_type latest = fs::file_time_type::min();
+    for (const auto& p : paths) {
+        if (fs::is_regular_file(p, ec)) {
+            const auto t = fs::last_write_time(p, ec);
+            if (!ec && t > latest) latest = t;
+        }
+    }
+    return latest;
+}
+
+bool extract_pywal_colors(const fs::path& config_home, const fs::path& cache_home, ExtractedColors& out) {
+    struct JsonSource {
+        fs::path path;
+        const char* label;
+    };
+    const std::vector<JsonSource> candidates = {
+        {cache_home / "wal" / "colors.json", "Pywal"},
+        {cache_home / "wallust" / "colors.json", "Wallust"},
+        {config_home / "wallust" / "colors.json", "Wallust"},
+        {cache_home / "matugen" / "colors.json", "Matugen"},
+        {config_home / "matugen" / "colors.json", "Matugen"},
+    };
+
+    std::error_code ec;
+    fs::path chosen_path;
+    const char* chosen_label = "Pywal";
+    fs::file_time_type best_time = fs::file_time_type::min();
+    for (const auto& c : candidates) {
+        if (!fs::is_regular_file(c.path, ec)) continue;
+        const auto t = fs::last_write_time(c.path, ec);
+        if (!ec && (chosen_path.empty() || t > best_time)) {
+            best_time = t;
+            chosen_path = c.path;
+            chosen_label = c.label;
+        }
+    }
+    if (chosen_path.empty()) return false;
+
+    std::ifstream in(chosen_path);
     if (!in.is_open()) return false;
     std::ostringstream ss;
     ss << in.rdbuf();
@@ -596,14 +634,202 @@ bool extract_pywal_colors(const fs::path& cache_home, ExtractedColors& out) {
     };
 
     out.window_bg = find_json_hex("background");
+    if (!out.window_bg) out.window_bg = find_json_hex("surface");
+    out.surface_bg = find_json_hex("surface_container");
     out.text_primary = find_json_hex("foreground");
-    out.accent = find_json_hex("color4");
+    if (!out.text_primary) out.text_primary = find_json_hex("on_surface");
+    out.accent = find_json_hex("primary");
+    if (!out.accent) out.accent = find_json_hex("color4");
     if (!out.accent) out.accent = find_json_hex("color6");
-    out.danger = find_json_hex("color1");
+    out.danger = find_json_hex("error");
+    if (!out.danger) out.danger = find_json_hex("color1");
     out.success = find_json_hex("color2");
     out.warning = find_json_hex("color3");
-    if (out.window_bg && out.text_primary) {
-        out.source_name = "Pywal";
+    if ((out.window_bg || out.surface_bg) && out.text_primary) {
+        out.source_name = chosen_label;
+        return true;
+    }
+    return false;
+}
+
+std::string extract_xfce_theme_name(const fs::path& config_home) {
+    const fs::path xml_path = config_home / "xfce4" / "xfconf" / "xfce-perchannel-xml" / "xsettings.xml";
+    std::ifstream in(xml_path);
+    if (!in.is_open()) return {};
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.find("name=\"ThemeName\"") == std::string::npos) continue;
+        const auto vpos = line.find("value=\"");
+        if (vpos == std::string::npos) continue;
+        const auto vend = line.find('"', vpos + 7);
+        if (vend != std::string::npos && vend > vpos + 7) {
+            return line.substr(vpos + 7, vend - (vpos + 7));
+        }
+    }
+    return {};
+}
+
+std::optional<render::Color> parse_ron_rgb(const std::string& text) {
+    // Parses COSMIC RON colors like: (red: 0.12, green: 0.14, blue: 0.18, alpha: 1.0)
+    auto read_field = [&](const char* field) -> std::optional<float> {
+        const std::string needle = std::string(field) + ":";
+        const auto pos = text.find(needle);
+        if (pos == std::string::npos) return std::nullopt;
+        size_t i = pos + needle.size();
+        while (i < text.size() && std::isspace(static_cast<unsigned char>(text[i]))) ++i;
+        size_t j = i;
+        while (j < text.size() &&
+               (std::isdigit(static_cast<unsigned char>(text[j])) ||
+                text[j] == '.' || text[j] == '-' || text[j] == 'e' || text[j] == 'E')) {
+            ++j;
+        }
+        if (j == i) return std::nullopt;
+        return parse_float_safe(text.substr(i, j - i));
+    };
+    const auto r = read_field("red");
+    const auto g = read_field("green");
+    const auto b = read_field("blue");
+    if (!r || !g || !b) return std::nullopt;
+    const auto a = read_field("alpha");
+    return render::Color{
+        clamp01(*r > 1.0f ? *r / 255.0f : *r),
+        clamp01(*g > 1.0f ? *g / 255.0f : *g),
+        clamp01(*b > 1.0f ? *b / 255.0f : *b),
+        a ? clamp01(*a) : 1.0f,
+    };
+}
+
+std::optional<render::Color> read_cosmic_ron_color_file(const fs::path& file_path) {
+    std::ifstream in(file_path);
+    if (!in.is_open()) return std::nullopt;
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    return parse_ron_rgb(ss.str());
+}
+
+std::optional<render::Color> find_cosmic_palette_key(const std::string& ron, const char* key) {
+    const std::string needle = std::string(key) + ":";
+    const auto pos = ron.find(needle);
+    if (pos == std::string::npos) return std::nullopt;
+    const auto lp = ron.find('(', pos + needle.size());
+    if (lp == std::string::npos) return std::nullopt;
+    const auto rp = ron.find(')', lp + 1);
+    if (rp == std::string::npos) return std::nullopt;
+    return parse_ron_rgb(ron.substr(lp, rp - lp + 1));
+}
+
+bool extract_cosmic_colors(const fs::path& config_home, bool prefer_dark_hint, ExtractedColors& out) {
+    const fs::path cosmic_root = config_home / "cosmic";
+    std::error_code ec;
+    if (!fs::is_directory(cosmic_root, ec)) return false;
+
+    bool is_dark = prefer_dark_hint;
+    {
+        std::ifstream mode_in(cosmic_root / "com.system76.CosmicTheme.Mode" / "v1" / "is_dark");
+        if (mode_in.is_open()) {
+            std::string val;
+            std::getline(mode_in, val);
+            const std::string lv = to_lower(trim_ws(val));
+            if (lv == "true") is_dark = true;
+            else if (lv == "false") is_dark = false;
+        }
+    }
+
+    const fs::path theme_dir =
+        cosmic_root / (is_dark ? "com.system76.CosmicTheme.Dark" : "com.system76.CosmicTheme.Light") / "v1";
+    if (!fs::is_directory(theme_dir, ec)) return false;
+
+    std::ifstream pal_in(theme_dir / "palette");
+    if (pal_in.is_open()) {
+        std::ostringstream ss;
+        ss << pal_in.rdbuf();
+        const std::string ron = ss.str();
+        out.window_bg = find_cosmic_palette_key(ron, "neutral_0");
+        if (!out.window_bg) out.window_bg = find_cosmic_palette_key(ron, "neutral_1");
+        out.surface_bg = find_cosmic_palette_key(ron, "neutral_1");
+        if (!out.surface_bg) out.surface_bg = find_cosmic_palette_key(ron, "neutral_2");
+        out.toolbar_bg = find_cosmic_palette_key(ron, "neutral_2");
+        out.elevated_bg = find_cosmic_palette_key(ron, "neutral_3");
+        out.border = find_cosmic_palette_key(ron, "neutral_4");
+        out.text_primary = find_cosmic_palette_key(ron, "neutral_10");
+        if (!out.text_primary) out.text_primary = find_cosmic_palette_key(ron, "neutral_9");
+        out.text_muted = find_cosmic_palette_key(ron, "neutral_7");
+        out.accent = find_cosmic_palette_key(ron, "accent_blue");
+        out.danger = find_cosmic_palette_key(ron, "bright_red");
+        out.success = find_cosmic_palette_key(ron, "bright_green");
+        out.warning = find_cosmic_palette_key(ron, "bright_orange");
+    }
+
+    // Individual COSMIC v1 override files take precedence over palette defaults
+    if (auto c = read_cosmic_ron_color_file(theme_dir / "accent")) out.accent = c;
+    if (auto c = read_cosmic_ron_color_file(theme_dir / "bg_color")) out.window_bg = c;
+    if (auto c = read_cosmic_ron_color_file(theme_dir / "primary_container_bg")) out.surface_bg = c;
+
+    if (out.has_base_palette() || out.accent.has_value()) {
+        out.from_user_override = true;
+        out.source_name = is_dark ? "COSMIC Dark" : "COSMIC Light";
+        return true;
+    }
+    return false;
+}
+
+bool extract_lxqt_colors(const fs::path& config_home, ExtractedColors& out) {
+    const fs::path lxqt_conf = config_home / "lxqt" / "lxqt.conf";
+    std::ifstream in(lxqt_conf);
+    if (!in.is_open()) return false;
+
+    auto parse_lxqt_palette_stream = [&](std::istream& st) {
+        std::string section;
+        std::string line;
+        while (std::getline(st, line)) {
+            line = trim_ws(line);
+            if (line.empty() || line[0] == '#' || line[0] == ';') continue;
+            if (line.front() == '[' && line.back() == ']') {
+                section = line.substr(1, line.size() - 2);
+                continue;
+            }
+            if (section != "Palette" && !section.empty()) continue;
+            const auto eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            const std::string k = trim_ws(line.substr(0, eq));
+            const std::string v = trim_quotes(line.substr(eq + 1));
+            const auto c = try_parse_hex(v);
+            if (!c) continue;
+            if (k == "window_color") out.window_bg = *c;
+            else if (k == "base_color") out.surface_bg = *c;
+            else if (k == "window_text_color" || k == "text_color") out.text_primary = *c;
+            else if (k == "highlight_color") out.accent = *c;
+            else if (k == "button_color") out.elevated_bg = *c;
+        }
+    };
+
+    std::string palette_file;
+    {
+        std::string line;
+        while (std::getline(in, line)) {
+            const auto eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            if (trim_ws(line.substr(0, eq)) == "palette_file") {
+                palette_file = trim_quotes(line.substr(eq + 1));
+                break;
+            }
+        }
+    }
+    if (!palette_file.empty()) {
+        std::ifstream pal_in(palette_file);
+        if (pal_in.is_open()) {
+            parse_lxqt_palette_stream(pal_in);
+            if (out.has_base_palette()) {
+                out.source_name = "LXQt " + fs::path(palette_file).stem().string();
+                return true;
+            }
+        }
+    }
+    in.clear();
+    in.seekg(0);
+    parse_lxqt_palette_stream(in);
+    if (out.has_base_palette()) {
+        out.source_name = "LXQt";
         return true;
     }
     return false;
@@ -1257,6 +1483,9 @@ ThemePalette ThemeEngine::resolve_desktop_theme(const xdg::DesktopThemeInfo& por
     std::string gtk_theme_name = !portal_info.gtk_theme_name.empty()
                                      ? portal_info.gtk_theme_name
                                      : gtk_ini.theme_name;
+    if (gtk_theme_name.empty()) {
+        gtk_theme_name = extract_xfce_theme_name(config_home);
+    }
     std::optional<bool> env_dark;
     if (const char* env_gtk = std::getenv("GTK_THEME"); env_gtk && *env_gtk) {
         std::string raw(env_gtk);
@@ -1292,7 +1521,7 @@ ThemePalette ThemeEngine::resolve_desktop_theme(const xdg::DesktopThemeInfo& por
         has_explicit_polarity = true;
     }
 
-    // 3. Extract real desktop colors (ModernWM on custom/wlroots/ModernWM sessions, KDE on Plasma, GTK on GNOME)
+    // 3. Extract real desktop colors for ALL Linux desktop environments & Wayland compositors
     std::string desktop_low;
     for (const char* env_key : {"XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION"}) {
         if (const char* val = std::getenv(env_key); val && *val) {
@@ -1302,7 +1531,16 @@ ThemePalette ThemeEngine::resolve_desktop_theme(const xdg::DesktopThemeInfo& por
     }
     const bool is_kde = desktop_low.find("kde") != std::string::npos ||
                         desktop_low.find("plasma") != std::string::npos;
-    const bool is_gnome = desktop_low.find("gnome") != std::string::npos;
+    const bool is_cosmic = desktop_low.find("cosmic") != std::string::npos;
+    const bool is_xfce = desktop_low.find("xfce") != std::string::npos;
+    const bool is_lxqt = desktop_low.find("lxqt") != std::string::npos;
+    const bool is_modernwm = desktop_low.find("modernwm") != std::string::npos;
+    const bool is_gtk_de = desktop_low.find("gnome") != std::string::npos ||
+                           desktop_low.find("cinnamon") != std::string::npos ||
+                           desktop_low.find("mate") != std::string::npos ||
+                           desktop_low.find("budgie") != std::string::npos ||
+                           desktop_low.find("pantheon") != std::string::npos ||
+                           is_xfce;
 
     ExtractedColors ext;
     bool got_colors = false;
@@ -1310,20 +1548,102 @@ ThemePalette ThemeEngine::resolve_desktop_theme(const xdg::DesktopThemeInfo& por
         got_colors = extract_kde_colors(config_home, ext);
         if (!got_colors) got_colors = extract_qtct_colors(config_home, ext);
         if (!got_colors) got_colors = extract_gtk_colors(config_home, gtk_theme_name, prefer_dark, ext);
+        if (!got_colors) got_colors = extract_cosmic_colors(config_home, prefer_dark, ext);
         if (!got_colors) got_colors = extract_modernwm_colors(config_home, ext);
-    } else if (is_gnome) {
+    } else if (is_cosmic) {
+        got_colors = extract_cosmic_colors(config_home, prefer_dark, ext);
+        if (!got_colors) got_colors = extract_gtk_colors(config_home, gtk_theme_name, prefer_dark, ext);
+        if (!got_colors) got_colors = extract_kde_colors(config_home, ext);
+        if (!got_colors) got_colors = extract_modernwm_colors(config_home, ext);
+    } else if (is_lxqt) {
+        got_colors = extract_lxqt_colors(config_home, ext);
+        if (!got_colors) got_colors = extract_qtct_colors(config_home, ext);
+        if (!got_colors) got_colors = extract_kde_colors(config_home, ext);
+        if (!got_colors) got_colors = extract_gtk_colors(config_home, gtk_theme_name, prefer_dark, ext);
+    } else if (is_gtk_de) {
         got_colors = extract_gtk_colors(config_home, gtk_theme_name, prefer_dark, ext);
-        if (!got_colors) got_colors = extract_modernwm_colors(config_home, ext);
+        if (!got_colors) got_colors = extract_cosmic_colors(config_home, prefer_dark, ext);
         if (!got_colors) got_colors = extract_kde_colors(config_home, ext);
         if (!got_colors) got_colors = extract_qtct_colors(config_home, ext);
-    } else {
+        if (!got_colors) got_colors = extract_modernwm_colors(config_home, ext);
+    } else if (is_modernwm) {
         got_colors = extract_modernwm_colors(config_home, ext);
         if (!got_colors) got_colors = extract_gtk_colors(config_home, gtk_theme_name, prefer_dark, ext);
         if (!got_colors) got_colors = extract_kde_colors(config_home, ext);
         if (!got_colors) got_colors = extract_qtct_colors(config_home, ext);
+    } else {
+        // Standalone Wayland/wlroots compositors (Sway, Hyprland, River, Labwc, Niri, Wayfire, etc.):
+        // Rank all installed desktop theme configs by most recent modification time so switching
+        // themes in ANY tool (nwg-look, qt6ct, ModernWM, COSMIC, KDE, Pywal/Wallust/Matugen) wins live.
+        struct RankedCandidate {
+            fs::file_time_type mtime;
+            ExtractedColors colors;
+        };
+        std::vector<RankedCandidate> candidates;
+
+        auto push_if_valid = [&](ExtractedColors c, fs::file_time_type t) {
+            candidates.push_back({t, std::move(c)});
+        };
+
+        if (ExtractedColors c; extract_modernwm_colors(config_home, c)) {
+            push_if_valid(std::move(c), latest_existing_mtime({
+                config_home / "modernwm" / "modernwm.config",
+                config_home / "modernwm" / "modernwm.conf",
+                config_home / "modernwm" / "modernwm.toml",
+                config_home / "modernwm" / "config.toml",
+                config_home / "modernwm" / "config",
+            }));
+        }
+        if (ExtractedColors c; extract_gtk_colors(config_home, gtk_theme_name, prefer_dark, c)) {
+            push_if_valid(std::move(c), latest_existing_mtime({
+                config_home / "gtk-4.0" / "gtk.css",
+                config_home / "gtk-4.0" / "colors.css",
+                config_home / "gtk-4.0" / "settings.ini",
+                config_home / "gtk-3.0" / "gtk.css",
+                config_home / "gtk-3.0" / "colors.css",
+                config_home / "gtk-3.0" / "settings.ini",
+                config_home / "xfce4" / "xfconf" / "xfce-perchannel-xml" / "xsettings.xml",
+            }));
+        }
+        if (ExtractedColors c; extract_cosmic_colors(config_home, prefer_dark, c)) {
+            push_if_valid(std::move(c), latest_existing_mtime({
+                config_home / "cosmic" / "com.system76.CosmicTheme.Mode" / "v1" / "is_dark",
+                config_home / "cosmic" / "com.system76.CosmicTheme.Dark" / "v1" / "palette",
+                config_home / "cosmic" / "com.system76.CosmicTheme.Light" / "v1" / "palette",
+            }));
+        }
+        if (ExtractedColors c; extract_kde_colors(config_home, c)) {
+            push_if_valid(std::move(c), latest_existing_mtime({config_home / "kdeglobals"}));
+        }
+        if (ExtractedColors c; extract_qtct_colors(config_home, c)) {
+            push_if_valid(std::move(c), latest_existing_mtime({
+                config_home / "qt6ct" / "qt6ct.conf",
+                config_home / "qt5ct" / "qt5ct.conf",
+            }));
+        }
+        if (ExtractedColors c; extract_lxqt_colors(config_home, c)) {
+            push_if_valid(std::move(c), latest_existing_mtime({config_home / "lxqt" / "lxqt.conf"}));
+        }
+        if (ExtractedColors c; extract_pywal_colors(config_home, cache_home, c)) {
+            push_if_valid(std::move(c), latest_existing_mtime({
+                cache_home / "wal" / "colors.json",
+                cache_home / "wallust" / "colors.json",
+                config_home / "wallust" / "colors.json",
+                cache_home / "matugen" / "colors.json",
+                config_home / "matugen" / "colors.json",
+            }));
+        }
+
+        if (!candidates.empty()) {
+            auto best = std::max_element(
+                candidates.begin(), candidates.end(),
+                [](const RankedCandidate& a, const RankedCandidate& b) { return a.mtime < b.mtime; });
+            ext = std::move(best->colors);
+            got_colors = true;
+        }
     }
     if (!got_colors) {
-        got_colors = extract_pywal_colors(cache_home, ext);
+        got_colors = extract_pywal_colors(config_home, cache_home, ext);
     }
 
     // Seed baseline palette from dark/light or well-known named preset
@@ -1504,8 +1824,13 @@ bool ThemeEngine::load_from_toml(const fs::path& file_path, ThemePalette& out) c
 }
 
 void ThemeEngine::scan_user_themes(const fs::path& themes_dir) {
+    (void)reload_user_themes(themes_dir);
+}
+
+bool ThemeEngine::reload_user_themes(const fs::path& themes_dir) {
     std::error_code ec;
-    if (!fs::exists(themes_dir, ec)) return;
+    if (!fs::exists(themes_dir, ec)) return false;
+    bool active_changed = false;
     for (const auto& entry : fs::directory_iterator(themes_dir, ec)) {
         if (entry.path().extension() != ".toml") continue;
         const std::string stem = entry.path().stem().string();
@@ -1521,10 +1846,15 @@ void ThemeEngine::scan_user_themes(const fs::path& themes_dir) {
                 }
             }
             if (!replaced) {
-                themes_.push_back(std::move(custom));
+                themes_.push_back(custom);
+            }
+            if (!following_system_ && active_.id == custom.id && !palette_eq(active_, custom)) {
+                active_ = custom;
+                active_changed = true;
             }
         }
     }
+    return active_changed;
 }
 
 }  // namespace waytzar::theme

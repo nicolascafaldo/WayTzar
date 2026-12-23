@@ -1,73 +1,77 @@
-# Theming & Desktop Theme Synchronization
+# Theming & Universal Desktop Theme Live Sync
 
-Waytzar ships with a native color and layout theme engine that automatically adapts to your active Linux desktop environment—and supports user-authored `.toml` themes with instantaneous `inotify` hot-reload.
-
----
-
-## 1. Automatic Desktop Theme Following
-
-When `theme = "system"` (the default) is active, Waytzar resolves your desktop palette automatically without requiring GTK or Qt runtime libraries:
-
-1. **ModernWM (`~/.config/modernwm/modernwm.config`)**
-   - Reads your active preset (`preset`, `theme`, `theme_preset`, or `color_preset`) as well as explicit hex/RGB overrides inside `[colors]`.
-   - Built-in ModernWM preset palettes supported out of the box:
-     - **Solaris Crimson** (`#211B24` canvas, `#FB7185` crimson accent, `#FBBF24` secondary)
-     - **Astral Cyan** (`#121722` canvas, `#38BDF8` cyan accent, `#A78BFA` secondary)
-     - **Phosphor Amber** (`#1A1510` canvas, `#F59E0B` amber accent, `#FB923C` secondary)
-     - **PC-98 Jade** (`#121D1A` canvas, `#34D399` jade accent, `#FBBF24` secondary)
-     - **Nordic Mono** (`#1B1E24` canvas, `#88C0D0` frost accent, `#D8DEE9` secondary)
-   - Explicit `[colors]` entries always take precedence over preset defaults.
-   - Waytzar watches `~/.config/modernwm` via `inotify`; saving changes in your ModernWM config app updates Waytzar live without restarting.
-
-2. **XDG Desktop Portal (`org.freedesktop.appearance.color-scheme`)**
-   - Listens on the session D-Bus for live Dark / Light color-scheme changes from GNOME, KDE, Sway/wlroots portals, and Hyprland.
-
-3. **Desktop Config & Palette Extractors**
-   - **GTK3 / GTK4 CSS**: Reads `@define-color` rules from `~/.config/gtk-4.0/gtk.css`, `~/.config/gtk-3.0/gtk.css`, and `colors.css`.
-   - **KDE Plasma**: Parses `[Colors:Window]`, `[Colors:View]`, and `[Colors:Selection]` from `~/.config/kdeglobals`.
-   - **qt6ct / qt5ct**: Extracts active color scheme files configured under `~/.config/qt6ct` or `~/.config/qt5ct`.
-   - **Pywal**: Reads `~/.cache/wal/colors.json` when present.
+Waytzar ships with a native C++20 theming engine that **live-synchronizes with all major Linux desktop environments and Wayland compositors**—with zero GTK and zero Qt runtime dependencies—and also supports custom `.toml` themes with live `inotify` hot-reload.
 
 ---
 
-## 2. Custom `.toml` Themes
+## 1. How Live Synchronization Works
 
-Built-in themes are installed to `/usr/local/share/waytzar/themes/` and copied to `~/.config/waytzar/themes/` on first install. You can drop any custom `.toml` file into `~/.config/waytzar/themes/` and Waytzar will detect and reload it live.
+While Waytzar is running in `System` mode (the default), it combines **zero-latency D-Bus signals** with **self-healing `inotify` file watchers**:
+
+### Real-Time D-Bus Signals
+Waytzar subscribes on the session D-Bus to:
+- **XDG Desktop Portal** (`org.freedesktop.portal.Settings.SettingChanged`) — covers `org.freedesktop.appearance` (`color-scheme`, `accent-color`, `contrast`), `org.gnome.desktop.interface`, `org.cinnamon.desktop.interface`, `org.mate.interface`, `org.kde.kdeglobals.*`, `com.system76.CosmicTheme.*`, `org.xfce.*`, and `org.lxqt.*`.
+- **KDE Plasma** (`org.kde.KGlobalSettings.notifyChange`) — instantaneous updates when applying a new Color Scheme in KDE System Settings.
+- **XFCE** (`org.xfce.Xfconf.PropertyChanged` on the `xsettings` channel) — live updates from XFCE Appearance settings.
+- **dconf / gsettings** (`ca.desrt.dconf.Writer.Notify`) — catches live `gsettings`, GNOME Tweaks, Cinnamon, MATE, Budgie, and `nwg-look` changes even on sessions without a running XDG Desktop Portal.
+
+### Self-Healing `inotify` Watchers
+Waytzar monitors all desktop theme config directories and their parent directories (`~/.config`, `~/.cache`, `~/.local/share`). If a theme tool creates a config directory *after* Waytzar launches or atomically swaps files/folders via `rename()`, Waytzar automatically re-attaches `inotify` watches and reloads the palette without restarting.
+
+---
+
+## 2. Supported Desktop Environments & Compositors
+
+| Desktop / Tool | Live Config Sources Read & Watched | Live Sync Trigger |
+| :--- | :--- | :--- |
+| **GNOME / Budgie / Pantheon** | XDG Desktop Portal (`color-scheme`, `accent-color`, `contrast`, `gtk-theme`), `~/.config/gtk-4.0/{gtk,colors}.css`, `~/.config/gtk-3.0/{gtk,colors}.css`, `settings.ini`, `GTK_THEME` | Portal `SettingChanged`, `dconf.Writer.Notify`, `inotify` |
+| **KDE Plasma** | `~/.config/kdeglobals` (`[Colors:Window]`, `[Colors:View]`, `[Colors:Header]`, `[Colors:Button]`, `[Colors:Selection]`), `~/.local/share/color-schemes`, Portal `org.kde.kdeglobals` | `KGlobalSettings.notifyChange`, Portal `SettingChanged`, `inotify` |
+| **COSMIC Desktop** | `~/.config/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark`, `Dark/v1/{palette,accent,bg_color,primary_container_bg}`, `Light/v1/...` (RON format) | Portal `SettingChanged`, `inotify` |
+| **XFCE** | `~/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml` (`ThemeName`) + resolved GTK3/4 CSS | `Xfconf.PropertyChanged`, `inotify` |
+| **Cinnamon & MATE** | Portal (`org.cinnamon.desktop.interface`, `org.mate.interface`), GTK3/4 CSS, `settings.ini`, `~/.config/dconf/user` | Portal `SettingChanged`, `dconf.Writer.Notify`, `inotify` |
+| **LXQt & Qt6ct / Qt5ct** | `~/.config/lxqt/lxqt.conf`, `~/.config/lxqt/palettes/*.conf`, `~/.config/qt6ct/qt6ct.conf`, `~/.config/qt5ct/qt5ct.conf` (`QPalette` active colors) | `inotify` |
+| **ModernWM** | `~/.config/modernwm/modernwm.config` (presets: *Solaris Crimson*, *Astral Cyan*, *Phosphor Amber*, *PC-98 Jade*, *Nordic Mono* + explicit `[colors]` overrides) | `inotify` |
+| **Sway, Hyprland, River, Labwc, Niri, Wayfire** | Automatically ranks all present desktop theme configs (GTK/`nwg-look`, `qt6ct`, ModernWM, KDE, COSMIC, Pywal/Pywal16, Wallust, Matugen) by **most recent modification time** so whichever tool you just used takes effect immediately | Portal, `dconf`, `inotify` |
+| **Pywal / Wallust / Matugen** | `~/.cache/wal/colors.json`, `~/.cache/wallust/colors.json`, `~/.config/wallust/colors.json`, `~/.cache/matugen/colors.json`, `~/.config/gtk-4.0/colors.css` | `inotify` |
+
+---
+
+## 3. Desktop Priority & Conflict Resolution
+
+1. **Explicit System Override**: If `~/.config/waytzar/themes/system.toml` or `desktop.toml` exists, it takes top precedence while `System` mode is active.
+2. **Identified Desktop Session**: When `XDG_CURRENT_DESKTOP`, `XDG_SESSION_DESKTOP`, or `DESKTOP_SESSION` names a specific environment (`KDE`/`Plasma`, `GNOME`/`Cinnamon`/`MATE`/`Budgie`/`Pantheon`, `COSMIC`, `XFCE`, `LXQt`, `ModernWM`), Waytzar prioritizes that desktop's native theme source first and falls back gracefully if no custom palette is configured.
+3. **Standalone Wayland / wlroots Compositors**: On compositors without a single monolithic desktop settings daemon (such as Hyprland, Sway, River, Labwc, Niri, or Wayfire), Waytzar compares modification timestamps across all configured theme sources so running `nwg-look`, `qt6ct`, `wal`, `wallust`, `matugen`, or ModernWM Config always updates Waytzar immediately.
+
+---
+
+## 4. Custom `.toml` Themes (Live Hot-Reload)
+
+Built-in themes are installed to `/usr/local/share/waytzar/themes/` and seeded into `~/.config/waytzar/themes/` on first install. Drop any custom `.toml` file into `~/.config/waytzar/themes/`—editing an active `.toml` file hot-reloads the UI live via `inotify`.
 
 ### Example Custom Theme (`~/.config/waytzar/themes/obsidian-cobalt.toml`)
 
 ```toml
 name = "Obsidian Cobalt"
-variant = "dark"
+mode = "dark"
 window_opacity = 0.96
 
 [colors]
 window_bg = "#0E1117"
 surface_bg = "#151A23"
+sidebar_bg = "#12161F"
 toolbar_bg = "#1B2230"
 elevated_bg = "#222B3D"
 border = "#2D384D"
 text_primary = "#EDF2F7"
 text_muted = "#8B9BB4"
 accent = "#3B82F6"
-accent_hover = "#60A5FA"
 danger = "#EF4444"
 success = "#10B981"
 warning = "#F59E0B"
 ```
 
-### Selecting a Fixed Theme
-
-Edit `~/.config/waytzar/config.toml`:
-
-```toml
-# Use "system" to follow your desktop theme automatically,
-# or specify a theme filename (without .toml) from ~/.config/waytzar/themes/
-theme = "system"
-```
-
 ---
 
-## 3. Compositor Transparency (Sway, Hyprland, River, Labwc)
+## 5. Compositor Transparency (Sway, Hyprland, River, Labwc)
 
-Waytzar supports alpha-blended EGL surfaces controlled by `window_opacity` in `.toml` themes (for example, `window_opacity = 0.92`). When paired with compositor blur rules in Hyprland, SwayFX, or Labwc, translucent sidebar and toolbar surfaces composite natively at full frame rate.
+Waytzar supports alpha-blended EGL surfaces controlled by `window_opacity` in `.toml` themes (for example, `window_opacity = 0.92`). When paired with compositor blur rules in Hyprland, SwayFX, or Labwc, translucent surfaces composite natively at full frame rate.

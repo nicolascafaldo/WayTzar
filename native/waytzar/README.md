@@ -16,9 +16,10 @@ It combines clean spatial navigation (command bar, interactive breadcrumb addres
   - XDG Trash (`$XDG_DATA_HOME/Trash/{files,info}` with `.trashinfo` metadata, item restore, and one-click Empty Trash)
   - XDG Shared MIME-Info & `.desktop` entry parser + launcher
   - XDG Desktop Portal (`org.freedesktop.appearance.color-scheme`) via `libdbus-1`
-- **Live Desktop Theming**:
-  - Automatic synchronization with **ModernWM** (`~/.config/modernwm/modernwm.config` presets & `[colors]` overrides), XDG Desktop Portal, GTK3/4 CSS, KDE `kdeglobals`, `qt6ct`/`qt5ct`, and Pywal
-  - Native `.toml` theme engine in `~/.config/waytzar/themes/` with instant `inotify` hot-reload and compositor transparency support for Sway, Hyprland, River, and Labwc
+- **Universal Live Desktop Theming**:
+  - Live-synchronizes across **GNOME**, **KDE Plasma**, **COSMIC**, **XFCE**, **Cinnamon**, **MATE**, **Budgie**, **LXQt**, **`qt6ct`/`qt5ct`**, **ModernWM**, **Pywal / Wallust / Matugen**, and standalone wlroots compositors (Sway, Hyprland, River, Labwc, Niri, Wayfire)
+  - Combines real-time D-Bus signals (`org.freedesktop.portal.Settings`, `org.kde.KGlobalSettings`, `org.xfce.Xfconf`, `ca.desrt.dconf.Writer`) with self-healing `inotify` watches
+  - Native `.toml` theme engine in `~/.config/waytzar/themes/` with live hot-reload and compositor transparency support
 
 ## Building & Installing on Fedora (including Fedora 45)
 

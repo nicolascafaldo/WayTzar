@@ -67,8 +67,9 @@ Waytzar combines direct POSIX filesystem operations with Linux desktop storage s
 
 ---
 
-## 5. XDG Compliance & Live Watching
+## 5. XDG Compliance & Universal Live Watching
 
 - **XDG Base Directory**: Stores configuration in `$XDG_CONFIG_HOME/waytzar` and runtime data in `$XDG_DATA_HOME/waytzar`.
 - **XDG Trash**: Moves deleted files into `$XDG_DATA_HOME/Trash/files` with compliant `.trashinfo` records in `$XDG_DATA_HOME/Trash/info`, supporting one-click **Restore** and **Empty Trash**.
-- **Live `inotify` Watching**: Monitors both the active directory (for instantaneous file creation/deletion/rename updates) and theme/compositor config directories (`~/.config/waytzar/themes`, `~/.config/modernwm`, GTK/KDE/Pywal config paths) for zero-restart theme switching.
+- **Universal Live Theme Sync**: Subscribes over session D-Bus to `org.freedesktop.portal.Settings.SettingChanged`, `org.kde.KGlobalSettings.notifyChange`, `org.xfce.Xfconf.PropertyChanged`, and `ca.desrt.dconf.Writer.Notify`, paired with self-healing `inotify` watches across GNOME/GTK3/GTK4, KDE Plasma (`kdeglobals`), COSMIC (`com.system76.CosmicTheme.*`), XFCE (`xsettings.xml`), LXQt, `qt6ct`/`qt5ct`, ModernWM, Pywal/Wallust/Matugen, and `~/.config/waytzar/themes/*.toml`.
+- **Live Directory Watching**: Watches active directories via `inotify` so external file creations, renames, and deletions appear immediately without polling.

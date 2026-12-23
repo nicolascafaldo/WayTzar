@@ -40,7 +40,11 @@ int main(int argc, char** argv) {
     ui::UiShell shell(wl, renderer, xdg, themes, vfs);
 
     xdg.start_theme_watcher([&]() {
-        if (themes.apply_desktop_theme(xdg.query_desktop_theme(), xdg.config_home(), xdg.cache_home())) {
+        const bool user_changed =
+            themes.reload_user_themes(xdg.config_home() / "waytzar" / "themes");
+        const bool desktop_changed =
+            themes.apply_desktop_theme(xdg.query_desktop_theme(), xdg.config_home(), xdg.cache_home());
+        if (user_changed || desktop_changed) {
             shell.on_desktop_theme_updated();
         }
     });

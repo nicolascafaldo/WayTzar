@@ -461,12 +461,46 @@ bool ends_with_sv(std::string_view sv, std::string_view suffix) {
 bool is_relevant_theme_filename(std::string_view name) {
     if (name == "modernwm.config" || name == "gtk.css" || name == "colors.css" ||
         name == "settings.ini" || name == "kdeglobals" || name == "qt6ct.conf" ||
-        name == "qt5ct.conf" || name == "colors.json" || name == "colors") {
+        name == "qt5ct.conf" || name == "colors.json" || name == "colors" ||
+        name == "xsettings.xml" || name == "lxqt.conf" || name == "user" ||
+        name == "is_dark" || name == "palette" || name == "accent" ||
+        name == "background" || name == "dark" || name == "light") {
         return true;
     }
     return ends_with_sv(name, ".toml") || ends_with_sv(name, ".config") ||
            ends_with_sv(name, ".conf") || ends_with_sv(name, ".ini") ||
-           ends_with_sv(name, ".css");
+           ends_with_sv(name, ".css") || ends_with_sv(name, ".json") ||
+           ends_with_sv(name, ".xml") || ends_with_sv(name, ".colors") ||
+           ends_with_sv(name, ".ron");
+}
+
+bool is_relevant_portal_namespace(std::string_view ns) {
+    if (ns == "org.freedesktop.appearance" ||
+        ns == "org.gnome.desktop.interface" ||
+        ns == "org.cinnamon.desktop.interface" ||
+        ns == "org.mate.interface" ||
+        ns.rfind("org.kde.kdeglobals", 0) == 0 ||
+        ns.rfind("com.system76.CosmicTheme", 0) == 0 ||
+        ns.rfind("org.xfce.", 0) == 0 ||
+        ns.rfind("org.lxqt.", 0) == 0) {
+        return true;
+    }
+    // Catch custom/future desktop portal namespaces related to appearance/theming
+    std::string low(ns);
+    for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return low.find("appearance") != std::string::npos ||
+           low.find("theme") != std::string::npos ||
+           low.find("color") != std::string::npos ||
+           low.find("xsettings") != std::string::npos ||
+           low.find("interface") != std::string::npos;
+}
+
+bool dconf_path_is_theme_related(std::string_view path) {
+    return path.find("interface") != std::string_view::npos ||
+           path.find("theme") != std::string_view::npos ||
+           path.find("color") != std::string_view::npos ||
+           path.find("appearance") != std::string_view::npos ||
+           path.find("xsettings") != std::string_view::npos;
 }
 
 }  // namespace
@@ -517,6 +551,12 @@ DesktopThemeInfo XdgService::query_desktop_theme() const {
     }
 
     read_portal_string(conn, "org.gnome.desktop.interface", "gtk-theme", info.gtk_theme_name, unreachable);
+    if (info.gtk_theme_name.empty()) {
+        read_portal_string(conn, "org.cinnamon.desktop.interface", "gtk-theme", info.gtk_theme_name, unreachable);
+    }
+    if (info.gtk_theme_name.empty()) {
+        read_portal_string(conn, "org.mate.interface", "gtk-theme", info.gtk_theme_name, unreachable);
+    }
     read_portal_string(conn, "org.gnome.desktop.interface", "accent-color", info.portal_accent_name, unreachable);
     read_portal_string(conn, "org.kde.kdeglobals.General", "ColorScheme", info.kde_color_scheme, unreachable);
 
@@ -532,22 +572,94 @@ void XdgService::watch_color_scheme_changes(std::function<void(ColorScheme)> on_
     }
 }
 
+void XdgService::reconcile_theme_watches() {
+    if (theme_inotify_fd_ < 0) return;
+
+    const uint32_t mask = IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE |
+                          IN_MODIFY | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF;
+    const fs::path cfg = config_home();
+    const fs::path cache = cache_home();
+    const fs::path data = data_home();
+    const std::vector<fs::path> dirs = {
+        cfg,
+        cache,
+        data,
+        cfg / "dconf",
+        cfg / "gtk-4.0",
+        cfg / "gtk-3.0",
+        cfg / "qt6ct",
+        cfg / "qt6ct" / "colors",
+        cfg / "qt5ct",
+        cfg / "qt5ct" / "colors",
+        cfg / "cosmic",
+        cfg / "cosmic" / "com.system76.CosmicTheme.Mode",
+        cfg / "cosmic" / "com.system76.CosmicTheme.Mode" / "v1",
+        cfg / "cosmic" / "com.system76.CosmicTheme.Dark",
+        cfg / "cosmic" / "com.system76.CosmicTheme.Dark" / "v1",
+        cfg / "cosmic" / "com.system76.CosmicTheme.Light",
+        cfg / "cosmic" / "com.system76.CosmicTheme.Light" / "v1",
+        cfg / "xfce4" / "xfconf" / "xfce-perchannel-xml",
+        cfg / "lxqt",
+        cfg / "lxqt" / "palettes",
+        cfg / "modernwm",
+        cfg / "modernwm" / "themes",
+        cfg / "waytzar",
+        cfg / "waytzar" / "themes",
+        cfg / "waybar",
+        cfg / "matugen",
+        cfg / "wallust",
+        cache / "wal",
+        cache / "wallust",
+        cache / "matugen",
+        data / "color-schemes",
+        data / "themes",
+    };
+
+    std::error_code ec;
+    for (const auto& dir : dirs) {
+        if (!fs::is_directory(dir, ec)) continue;
+        bool already_watched = false;
+        for (const auto& entry : theme_watches_) {
+            if (entry.second == dir) {
+                already_watched = true;
+                break;
+            }
+        }
+        if (already_watched) continue;
+        const int wd = inotify_add_watch(theme_inotify_fd_, dir.c_str(), mask);
+        if (wd >= 0) {
+            theme_watches_.emplace_back(wd, dir);
+        }
+    }
+}
+
 void XdgService::start_theme_watcher(std::function<void()> on_theme_changed) {
     stop_theme_watcher();
     on_theme_changed_ = std::move(on_theme_changed);
 
-    // 1. Subscribe to XDG Desktop Portal SettingChanged signals over a dedicated D-Bus connection
+    // 1. Subscribe to live desktop theme D-Bus signals across all major Linux desktops
     DBusError err;
     dbus_error_init(&err);
     DBusConnection* conn = dbus_bus_get_private(DBUS_BUS_SESSION, &err);
     if (conn && !dbus_error_is_set(&err)) {
         dbus_connection_set_exit_on_disconnect(conn, FALSE);
-        dbus_bus_add_match(
-            conn,
+        const char* match_rules[] = {
             "type='signal',interface='org.freedesktop.portal.Settings',member='SettingChanged'",
-            &err);
-        if (dbus_error_is_set(&err)) {
-            dbus_error_free(&err);
+            "type='signal',interface='org.kde.KGlobalSettings',member='notifyChange'",
+            "type='signal',interface='org.xfce.Xfconf',member='PropertyChanged'",
+            "type='signal',interface='ca.desrt.dconf.Writer',member='Notify'",
+        };
+        bool any_match_ok = false;
+        for (const char* rule : match_rules) {
+            DBusError rule_err;
+            dbus_error_init(&rule_err);
+            dbus_bus_add_match(conn, rule, &rule_err);
+            if (!dbus_error_is_set(&rule_err)) {
+                any_match_ok = true;
+            }
+            dbus_error_free(&rule_err);
+        }
+        if (!any_match_ok) {
             dbus_connection_close(conn);
             dbus_connection_unref(conn);
         } else {
@@ -558,28 +670,10 @@ void XdgService::start_theme_watcher(std::function<void()> on_theme_changed) {
         dbus_error_free(&err);
     }
 
-    // 2. Watch desktop theme config directories via inotify (zero polling overhead)
+    // 2. Watch desktop theme config directories via self-healing inotify
     theme_inotify_fd_ = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (theme_inotify_fd_ >= 0) {
-        const uint32_t mask = IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE;
-        const fs::path cfg = config_home();
-        const std::array<fs::path, 9> dirs = {
-            cfg,
-            cfg / "modernwm",
-            cfg / "modernwm" / "themes",
-            cfg / "gtk-4.0",
-            cfg / "gtk-3.0",
-            cfg / "qt6ct",
-            cfg / "qt5ct",
-            cfg / "waytzar" / "themes",
-            cache_home() / "wal",
-        };
-        std::error_code ec;
-        for (const auto& dir : dirs) {
-            if (fs::is_directory(dir, ec)) {
-                (void)inotify_add_watch(theme_inotify_fd_, dir.c_str(), mask);
-            }
-        }
+        reconcile_theme_watches();
     }
 }
 
@@ -594,12 +688,14 @@ void XdgService::stop_theme_watcher() {
         close(theme_inotify_fd_);
         theme_inotify_fd_ = -1;
     }
+    theme_watches_.clear();
 }
 
 void XdgService::poll_theme_events() {
     bool changed = false;
+    bool need_reconcile = false;
 
-    // 1. Drain D-Bus portal SettingChanged signals (strictly non-blocking)
+    // 1. Drain D-Bus desktop theme signals (strictly non-blocking)
     if (dbus_watch_conn_) {
         auto* conn = static_cast<DBusConnection*>(dbus_watch_conn_);
         dbus_connection_read_write(conn, 0);
@@ -610,13 +706,31 @@ void XdgService::poll_theme_events() {
                     dbus_message_iter_get_arg_type(&iter) == DBUS_TYPE_STRING) {
                     const char* ns = nullptr;
                     dbus_message_iter_get_basic(&iter, &ns);
-                    if (ns) {
-                        const std::string_view nsv(ns);
-                        if (nsv == "org.freedesktop.appearance" ||
-                            nsv == "org.gnome.desktop.interface" ||
-                            nsv.rfind("org.kde.kdeglobals", 0) == 0) {
-                            changed = true;
-                        }
+                    if (ns && is_relevant_portal_namespace(ns)) {
+                        changed = true;
+                    }
+                }
+            } else if (dbus_message_is_signal(msg, "org.kde.KGlobalSettings", "notifyChange")) {
+                // KDE Plasma broadcasts palette/style changes directly on KGlobalSettings
+                changed = true;
+            } else if (dbus_message_is_signal(msg, "org.xfce.Xfconf", "PropertyChanged")) {
+                DBusMessageIter iter;
+                if (dbus_message_iter_init(msg, &iter) &&
+                    dbus_message_iter_get_arg_type(&iter) == DBUS_TYPE_STRING) {
+                    const char* channel = nullptr;
+                    dbus_message_iter_get_basic(&iter, &channel);
+                    if (channel && std::string_view(channel) == "xsettings") {
+                        changed = true;
+                    }
+                }
+            } else if (dbus_message_is_signal(msg, "ca.desrt.dconf.Writer", "Notify")) {
+                DBusMessageIter iter;
+                if (dbus_message_iter_init(msg, &iter) &&
+                    dbus_message_iter_get_arg_type(&iter) == DBUS_TYPE_STRING) {
+                    const char* prefix = nullptr;
+                    dbus_message_iter_get_basic(&iter, &prefix);
+                    if (prefix && dconf_path_is_theme_related(prefix)) {
+                        changed = true;
                     }
                 }
             }
@@ -624,7 +738,7 @@ void XdgService::poll_theme_events() {
         }
     }
 
-    // 2. Drain inotify events for desktop theme config files
+    // 2. Drain inotify events for desktop theme config files and heal replaced directories
     if (theme_inotify_fd_ >= 0) {
         alignas(inotify_event) char buf[4096];
         for (;;) {
@@ -633,6 +747,17 @@ void XdgService::poll_theme_events() {
             ssize_t off = 0;
             while (off < n) {
                 const auto* ev = reinterpret_cast<const inotify_event*>(buf + off);
+                if (ev->mask & (IN_IGNORED | IN_DELETE_SELF | IN_MOVE_SELF)) {
+                    theme_watches_.erase(
+                        std::remove_if(theme_watches_.begin(), theme_watches_.end(),
+                                       [wd = ev->wd](const auto& p) { return p.first == wd; }),
+                        theme_watches_.end());
+                    need_reconcile = true;
+                    changed = true;
+                }
+                if (ev->mask & IN_ISDIR) {
+                    need_reconcile = true;
+                }
                 if (ev->len > 0) {
                     const std::string_view fname(ev->name);
                     if (is_relevant_theme_filename(fname)) {
@@ -642,6 +767,10 @@ void XdgService::poll_theme_events() {
                 off += static_cast<ssize_t>(sizeof(inotify_event) + ev->len);
             }
         }
+    }
+
+    if (need_reconcile) {
+        reconcile_theme_watches();
     }
 
     if (changed) {

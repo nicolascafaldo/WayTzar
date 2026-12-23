@@ -58,6 +58,7 @@ public:
 
     bool load_from_toml(const std::filesystem::path& file_path, ThemePalette& out) const;
     void scan_user_themes(const std::filesystem::path& themes_dir);
+    bool reload_user_themes(const std::filesystem::path& themes_dir);
 
     const ThemePalette& active() const { return active_; }
     void set_active(ThemePalette palette);
