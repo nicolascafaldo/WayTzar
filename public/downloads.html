@@ -7,7 +7,7 @@
   <meta name="description" content="Download Waytzar v1.0.0 — Native C++20 Linux Wayland/wlroots file manager with OpenGL ES 3.0 rendering, UDisks2 storage management, ModernWM live theming, and zero Qt or GTK dependencies." />
   <meta property="og:title" content="Waytzar — Native Wayland File Manager Downloads" />
   <meta property="og:description" content="Download Waytzar v1.0.0 for Fedora 45 and Linux. Native C++20, Wayland/wlroots, EGL/GLES 3.0, zero Qt or GTK dependencies. Apache-2.0 open source." />
-  <meta property="og:image" content="./screenshots/waytzar-dark-overview.jpg" />
+  <meta property="og:image" content="./screenshots/waytzar-dark-overview.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,400&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
@@ -896,11 +896,11 @@
         </div>
 
         <div>
-          <div class="hero-frame" onclick="openLightbox('./screenshots/waytzar-dark-overview.jpg', 'Waytzar Dark Overview — Solaris Crimson theme, UDisks2 storage capacity bars, and Inspector panel')">
-            <img src="./screenshots/waytzar-dark-overview.jpg" alt="Waytzar native Linux Wayland file manager in dark Solaris Crimson theme showing Details view, UDisks2 devices, and right Inspector panel" />
+          <div class="hero-frame" onclick="openLightbox('./screenshots/waytzar-dark-overview.png', 'Waytzar Dark — Details view, Inspector preview, SHA-256 checksum, and XDG tags')">
+            <img src="./screenshots/waytzar-dark-overview.png" alt="Waytzar Dark theme showing Details view of /home/alex/Projects/waytzar, right Inspector panel with file preview and SHA-256 checksum, and Places/Devices sidebar" />
           </div>
           <div class="hero-caption">
-            <span>Solaris Crimson desktop theme · Details view + Inspector</span>
+            <span>Waytzar Dark · Details view, XDG Tags &amp; Live Inspector</span>
             <span>Click to inspect full size</span>
           </div>
         </div>
@@ -1041,13 +1041,13 @@ podman run --rm -v ./dist-fedora45:/out:Z waytzar-fc45</pre>
 
         <div class="gallery-stage">
           <div class="gallery-stage-img-wrap" id="stage-click-area">
-            <img id="stage-img" src="./screenshots/waytzar-dark-overview.jpg" alt="Waytzar Dark Overview" />
+            <img id="stage-img" src="./screenshots/waytzar-dark-overview.png" alt="Waytzar Dark Overview" />
           </div>
           <div class="gallery-stage-bar">
             <div>
-              <h3 class="gallery-stage-title" id="stage-title">Dark Theme, Details View &amp; Inspector</h3>
+              <h3 class="gallery-stage-title" id="stage-title">Waytzar Dark — Details View &amp; Live Inspector</h3>
               <p class="gallery-stage-desc" id="stage-desc">
-                Synchronized with ModernWM Solaris Crimson, showing UDisks2 storage capacity bars, POSIX permissions, and sculpted gradient icons.
+                Details view of /home/alex/Projects/waytzar with the F11 Inspector panel displaying file contents, POSIX mode 0644, SHA-256 digest, and XDG tags.
               </p>
             </div>
             <button type="button" class="btn btn-secondary" id="stage-zoom-btn">Inspect Full Size</button>
@@ -1056,26 +1056,26 @@ podman run --rm -v ./dist-fedora45:/out:Z waytzar-fc45</pre>
 
         <div class="gallery-thumbs">
           <button type="button" class="thumb-btn active"
-            data-src="./screenshots/waytzar-dark-overview.jpg"
-            data-title="Dark Theme, Details View &amp; Inspector"
-            data-desc="Synchronized with ModernWM Solaris Crimson, showing UDisks2 storage capacity bars, POSIX permissions, and sculpted gradient icons.">
-            <img src="./screenshots/waytzar-dark-overview.jpg" alt="Waytzar Dark Overview thumbnail" />
+            data-src="./screenshots/waytzar-dark-overview.png"
+            data-title="Waytzar Dark — Details View &amp; Live Inspector"
+            data-desc="Details view of /home/alex/Projects/waytzar with the F11 Inspector panel displaying file contents, POSIX mode 0644, SHA-256 digest, and XDG tags.">
+            <img src="./screenshots/waytzar-dark-overview.png" alt="Waytzar Dark Overview thumbnail" />
             <div class="thumb-label">01. Dark Overview &amp; Inspector</div>
           </button>
 
           <button type="button" class="thumb-btn"
-            data-src="./screenshots/waytzar-split-view.jpg"
-            data-title="F3 Dual-Pane Split View &amp; Vector Icons Grid"
-            data-desc="Side-by-side panes with sculpted gradient folders, dog-ear color-coded extension badges, and native Wayland drag-and-drop.">
-            <img src="./screenshots/waytzar-split-view.jpg" alt="Waytzar F3 Split View thumbnail" />
+            data-src="./screenshots/waytzar-split-view.png"
+            data-title="F3 Dual-Pane Split View — Icons Grid &amp; Details"
+            data-desc="Side-by-side workspace combining Icons view in /home/alex with a synchronized Details list in /home/alex/Projects/waytzar.">
+            <img src="./screenshots/waytzar-split-view.png" alt="Waytzar F3 Split View thumbnail" />
             <div class="thumb-label">02. F3 Split View &amp; Icons Grid</div>
           </button>
 
           <button type="button" class="thumb-btn"
-            data-src="./screenshots/waytzar-light-terminal.jpg"
-            data-title="Light Desktop Theme &amp; F4 Embedded PTY Terminal"
-            data-desc="Daylight porcelain palette synced with system appearance, paired with a docked interactive PTY terminal running Ninja builds.">
-            <img src="./screenshots/waytzar-light-terminal.jpg" alt="Waytzar Light Theme and Terminal thumbnail" />
+            data-src="./screenshots/waytzar-light-terminal.png"
+            data-title="Waytzar Light &amp; F4 Embedded PTY Terminal"
+            data-desc="Waytzar Light theme with a docked F4 embedded PTY terminal automatically synced to the active folder.">
+            <img src="./screenshots/waytzar-light-terminal.png" alt="Waytzar Light Theme and Terminal thumbnail" />
             <div class="thumb-label">03. Light Theme &amp; F4 Terminal</div>
           </button>
         </div>
@@ -1347,8 +1347,8 @@ Pull requests, patches, themes, and documentation submitted to the repository ar
     var stageImg = document.getElementById('stage-img');
     var stageTitle = document.getElementById('stage-title');
     var stageDesc = document.getElementById('stage-desc');
-    var currentSrc = './screenshots/waytzar-dark-overview.jpg';
-    var currentTitle = 'Dark Theme, Details View & Inspector';
+    var currentSrc = './screenshots/waytzar-dark-overview.png';
+    var currentTitle = 'Waytzar Dark — Details View & Live Inspector';
 
     document.querySelectorAll('.thumb-btn').forEach(function (btn) {
       btn.addEventListener('click', function () {

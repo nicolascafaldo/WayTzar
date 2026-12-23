@@ -13,14 +13,14 @@ Waytzar is a GPU-accelerated Linux file manager built directly on native Wayland
 
 ## Screenshots
 
-### Dark Theme, Details View, UDisks2 Devices & Inspector
-![Waytzar Dark Overview — Solaris Crimson inspired theme with Details view, UDisks2 storage capacity bars, and Inspector panel](docs/screenshots/waytzar-dark-overview.jpg)
+### Waytzar Dark — Details View, XDG Tags & Live Inspector
+![Waytzar Dark — Details view of /home/alex/Projects/waytzar with Inspector preview, SHA-256 checksum, POSIX permissions, and XDG tags](docs/screenshots/waytzar-dark-overview.png)
 
-### F3 Dual-Pane Split View & Modern Vector Icons
-![Waytzar F3 Split View — Icons grid with sculpted gradient folders, dog-ear extension badges, and synchronized right-hand file list](docs/screenshots/waytzar-split-view.jpg)
+### F3 Dual-Pane Split View — Icons Grid & Details Pane
+![Waytzar F3 Split View — Active Home Icons grid alongside Details list of /home/alex/Projects/waytzar](docs/screenshots/waytzar-split-view.png)
 
-### Light Desktop Theme & F4 Embedded PTY Terminal
-![Waytzar Light Theme — Porcelain light desktop palette with docked F4 PTY terminal drawer running Ninja build](docs/screenshots/waytzar-light-terminal.jpg)
+### Waytzar Light & F4 Embedded PTY Terminal Drawer
+![Waytzar Light — Light desktop theme with docked F4 embedded PTY terminal synced to /home/alex/Projects/waytzar](docs/screenshots/waytzar-light-terminal.png)
 
 ---
 
