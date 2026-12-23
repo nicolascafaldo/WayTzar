@@ -88,6 +88,7 @@ int main(int argc, char** argv) {
 
     std::array<epoll_event, 8> events{};
     int theme_poll_ticks = 0;
+    int mount_poll_ticks = 0;
     while (!wl.should_close()) {
         // Render only when dirty and not already waiting for compositor vsync callback
         if (shell.needs_redraw() && !wl.frame_pending()) {
@@ -126,6 +127,11 @@ int main(int argc, char** argv) {
         if (theme_fd_readable || (++theme_poll_ticks >= 15)) {
             theme_poll_ticks = 0;
             xdg.poll_theme_events();
+        }
+
+        if (++mount_poll_ticks >= 150) {
+            mount_poll_ticks = 0;
+            shell.refresh_mounts();
         }
     }
 

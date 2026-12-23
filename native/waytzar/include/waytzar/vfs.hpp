@@ -30,11 +30,14 @@ struct FileEntry {
 
 struct MountPoint {
     std::string device;
+    std::string label;
     std::filesystem::path target;
     std::string fs_type;
+    std::string udisks_path;
     uint64_t total_bytes{0};
     uint64_t used_bytes{0};
     bool removable{false};
+    bool mounted{true};
 };
 
 struct UndoRecord {
@@ -59,6 +62,8 @@ public:
     std::vector<FileEntry> list_directory(const std::filesystem::path& dir,
                                           bool show_hidden) const;
     std::vector<MountPoint> list_mounts() const;
+    bool mount_device(const MountPoint& mp, std::filesystem::path& out_target, std::string& err) const;
+    bool unmount_device(const MountPoint& mp, std::string& err) const;
 
     // Live inotify directory change monitoring
     int inotify_fd() const { return inotify_fd_; }

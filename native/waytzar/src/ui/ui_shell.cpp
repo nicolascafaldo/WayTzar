@@ -864,6 +864,66 @@ size_t UiShell::count_trash_items() const {
     return n;
 }
 
+void UiShell::refresh_mounts() {
+    auto fresh = vfs_.list_mounts();
+    bool changed = (fresh.size() != mounts_.size());
+    if (!changed) {
+        for (size_t i = 0; i < fresh.size(); ++i) {
+            const auto& a = fresh[i];
+            const auto& b = mounts_[i];
+            if (a.device != b.device || a.label != b.label || a.target != b.target ||
+                a.fs_type != b.fs_type || a.mounted != b.mounted ||
+                a.total_bytes != b.total_bytes || a.used_bytes != b.used_bytes ||
+                a.removable != b.removable) {
+                changed = true;
+                break;
+            }
+        }
+    }
+    if (changed) {
+        mounts_ = std::move(fresh);
+        dirty_ = true;
+    }
+}
+
+void UiShell::activate_mount(size_t mount_idx) {
+    if (mount_idx >= mounts_.size()) return;
+    const auto mp = mounts_[mount_idx];
+    if (mp.mounted && !mp.target.empty()) {
+        navigate_to(active_pane(), mp.target);
+        return;
+    }
+    std::filesystem::path target;
+    std::string err;
+    if (vfs_.mount_device(mp, target, err)) {
+        refresh_mounts();
+        navigate_to(active_pane(), target);
+        notify("Mounted " + (mp.label.empty() ? mp.device : mp.label));
+    } else {
+        notify("Mount failed: " + err);
+    }
+}
+
+float UiShell::sidebar_content_height() const {
+    float h = 4.0f + 20.0f + static_cast<float>(tabs_.size()) * 28.0f + 12.0f;
+    if (show_folders_tree_) {
+        const auto places = build_places(xdg_.user_dirs(), xdg_);
+        size_t tree_count = 3;
+        for (const auto& place : places) {
+            if (place.target != xdg_.user_dirs().home) ++tree_count;
+        }
+        h += static_cast<float>(tree_count) * 26.0f + 12.0f;
+        return h;
+    }
+    const auto places = build_places(xdg_.user_dirs(), xdg_);
+    h += 20.0f + static_cast<float>(places.size()) * 28.0f;
+    if (!mounts_.empty()) {
+        h += 12.0f + 20.0f + static_cast<float>(mounts_.size()) * 52.0f;
+    }
+    h += 12.0f;
+    return h;
+}
+
 void UiShell::open_initial_tab(const std::filesystem::path& start_dir) {
     TabState tab;
     tab.primary.current_dir = start_dir;
@@ -872,16 +932,7 @@ void UiShell::open_initial_tab(const std::filesystem::path& start_dir) {
     tabs_.push_back(std::move(tab));
     active_tab_ = 0;
 
-    auto raw_mounts = vfs_.list_mounts();
-    std::unordered_set<std::string> seen;
-    mounts_.clear();
-    for (auto& m : raw_mounts) {
-        if (m.total_bytes == 0) continue;
-        const std::string key = m.target.string();
-        if (seen.insert(key).second) {
-            mounts_.push_back(std::move(m));
-        }
-    }
+    refresh_mounts();
     cached_trash_count_ = count_trash_items();
     reload_active_directory();
 }
@@ -1516,6 +1567,29 @@ void UiShell::open_trash_sidebar_menu(float x, float y) {
     dirty_ = true;
 }
 
+void UiShell::open_device_sidebar_menu(float x, float y, size_t mount_idx) {
+    if (mount_idx >= mounts_.size()) return;
+    const auto& m = mounts_[mount_idx];
+    popup_ = {};
+    popup_.open = true;
+    popup_.tag = "device_sidebar";
+    popup_.x = x;
+    popup_.y = y;
+    popup_.target_entry_idx = mount_idx;
+    if (m.mounted) {
+        popup_.items.push_back({"device_open", "Open", "", false, false, false, false});
+        if (m.target != "/" && !m.udisks_path.empty()) {
+            popup_.items.push_back({"device_unmount", "Unmount", "", false, false, false, false});
+        }
+    } else {
+        popup_.items.push_back({"device_open", "Mount & Open", "", false, m.udisks_path.empty(), false, false});
+    }
+    popup_.items.push_back({"", "", "", true, false, false, false});
+    popup_.items.push_back({"device_refresh", "Refresh Devices", "", false, false, false, false});
+    clamp_popup_menu(static_cast<float>(wl_.logical_width()), static_cast<float>(wl_.logical_height()));
+    dirty_ = true;
+}
+
 void UiShell::execute_menu_action(const std::string& id) {
     auto& p = active_pane();
     const size_t target_idx = popup_.target_entry_idx;
@@ -1650,8 +1724,28 @@ void UiShell::execute_menu_action(const std::string& id) {
     } else if (id == "trash") {
         trash_selected();
     } else if (id == "refresh") {
+        refresh_mounts();
         reload_active_directory();
         notify("Refreshed " + p.current_dir.string());
+    } else if (id == "device_open") {
+        activate_mount(target_idx);
+    } else if (id == "device_unmount") {
+        if (target_idx < mounts_.size()) {
+            const auto mp = mounts_[target_idx];
+            std::string err;
+            if (vfs_.unmount_device(mp, err)) {
+                if (mp.mounted && !mp.target.empty() && p.current_dir.string().rfind(mp.target.string(), 0) == 0) {
+                    navigate_to(p, xdg_.user_dirs().home);
+                }
+                refresh_mounts();
+                notify("Unmounted " + (mp.label.empty() ? mp.device : mp.label));
+            } else {
+                notify("Unmount failed: " + err);
+            }
+        }
+    } else if (id == "device_refresh") {
+        refresh_mounts();
+        notify("Refreshed storage devices (" + std::to_string(mounts_.size()) + ")");
     } else if (id == "select_all") {
         p.selected_indices = filtered_entry_indices(p);
     }
@@ -1928,16 +2022,27 @@ void UiShell::handle_pointer(const wayland::PointerEvent& ev) {
         if (!ev.pressed) return;
         focus_input_ = FocusInput::None;
 
-        // Sidebar Trash right-click
+        // Sidebar Trash & Devices right-click
         const float body_y = kCommandBarH + kBreadcrumbH;
-        if (px < layout_.sidebar_width && py >= body_y && py <= h - kStatusBarH && !show_folders_tree_) {
-            float ty = body_y + 46.0f + 20.0f + static_cast<float>(tabs_.size()) * 28.0f + 12.0f + 20.0f;
+        if (px < layout_.sidebar_width && py >= body_y + 42.0f && py <= h - kStatusBarH && !show_folders_tree_) {
+            float ty = body_y + 46.0f - sidebar_scroll_offset_ + 20.0f +
+                       static_cast<float>(tabs_.size()) * 28.0f + 12.0f + 20.0f;
             for (const auto& place : build_places(xdg_.user_dirs(), xdg_)) {
                 if (place.is_trash && py >= ty && py <= ty + 26.0f) {
                     open_trash_sidebar_menu(px, py);
                     return;
                 }
                 ty += 28.0f;
+            }
+            if (!mounts_.empty()) {
+                ty += 12.0f + 20.0f;
+                for (size_t i = 0; i < mounts_.size(); ++i) {
+                    if (py >= ty && py <= ty + 48.0f) {
+                        open_device_sidebar_menu(px, py, i);
+                        return;
+                    }
+                    ty += 52.0f;
+                }
             }
             popup_.open = false;
             dirty_ = true;
@@ -2121,6 +2226,7 @@ void UiShell::handle_pointer(const wayland::PointerEvent& ev) {
             }
             if (nl.refresh_btn.contains(px, py)) {
                 focus_input_ = FocusInput::None;
+                refresh_mounts();
                 reload_active_directory();
                 notify("Refreshed " + p.current_dir.string());
                 return;
@@ -2196,12 +2302,15 @@ void UiShell::handle_pointer(const wayland::PointerEvent& ev) {
                 const bool clicked_tree = px >= seg_box.x + seg_box.w * 0.5f;
                 if (show_folders_tree_ != clicked_tree) {
                     show_folders_tree_ = clicked_tree;
+                    sidebar_scroll_offset_ = 0.0f;
                     dirty_ = true;
                 }
                 return;
             }
 
-            float ty = body_y + 46.0f;
+            if (py < body_y + 42.0f) return;
+
+            float ty = body_y + 46.0f - sidebar_scroll_offset_;
             const render::Rect add_tab_btn{layout_.sidebar_width - 28.0f, ty - 2.0f, 18.0f, 18.0f};
             if (add_tab_btn.contains(px, py)) {
                 create_new_tab();
@@ -2273,10 +2382,9 @@ void UiShell::handle_pointer(const wayland::PointerEvent& ev) {
             if (!mounts_.empty()) {
                 ty += 12.0f;
                 ty += 20.0f;
-                const size_t max_mounts = std::min<size_t>(mounts_.size(), 5);
-                for (size_t i = 0; i < max_mounts; ++i) {
+                for (size_t i = 0; i < mounts_.size(); ++i) {
                     if (py >= ty && py <= ty + 48.0f) {
-                        navigate_to(active_pane(), mounts_[i].target);
+                        activate_mount(i);
                         return;
                     }
                     ty += 52.0f;
@@ -2435,8 +2543,17 @@ void UiShell::handle_pointer(const wayland::PointerEvent& ev) {
             dirty_ = true;
             return;
         }
-        auto& p = active_pane();
         const float body_y = kCommandBarH + kBreadcrumbH;
+        if (px < layout_.sidebar_width && py >= body_y && py <= h - kStatusBarH) {
+            const float sb_view_h = std::max(32.0f, (h - kStatusBarH) - (body_y + 43.0f));
+            const float max_sb_scroll = std::max(0.0f, sidebar_content_height() - sb_view_h);
+            sidebar_scroll_offset_ = std::clamp(
+                sidebar_scroll_offset_ + static_cast<float>(ev.scroll_y) * 28.0f,
+                0.0f, max_sb_scroll);
+            dirty_ = true;
+            return;
+        }
+        auto& p = active_pane();
         const float term_h = show_terminal_ ? layout_.terminal_height : 0.0f;
         const float trash_h = is_trash_dir(p.current_dir) ? kTrashBannerH : 0.0f;
         const float hdr_h = (p.view_mode == ViewMode::Details) ? kColHeaderH : 0.0f;
@@ -2534,7 +2651,7 @@ void UiShell::handle_key(const wayland::KeyEvent& ev) {
     if (ev.keysym == XKB_KEY_F2) start_rename_selected();
     else if (ev.keysym == XKB_KEY_F3) toggle_split_view();
     else if (ev.keysym == XKB_KEY_F4) toggle_terminal_drawer();
-    else if (ev.keysym == XKB_KEY_F5) { reload_active_directory(); notify("Refreshed"); }
+    else if (ev.keysym == XKB_KEY_F5) { refresh_mounts(); reload_active_directory(); notify("Refreshed"); }
     else if (ev.keysym == XKB_KEY_F7) toggle_folders_tree();
     else if (ev.keysym == XKB_KEY_F11) toggle_inspector_panel();
     else if (ev.keysym == XKB_KEY_Delete) trash_selected();
@@ -2640,8 +2757,8 @@ UiShell::ResolvedDropTarget UiShell::resolve_drop_target(float px, float py, flo
     const float body_h = std::max(0.0f, win_h - body_y - kStatusBarH - term_h);
 
     // 2. Sidebar targets (Tabs, Folders Tree, Places including Trash, Devices)
-    if (px < layout_.sidebar_width && py >= body_y && py <= win_h - kStatusBarH) {
-        float ty = body_y + 46.0f + 20.0f;
+    if (px < layout_.sidebar_width && py >= body_y + 42.0f && py <= win_h - kStatusBarH) {
+        float ty = body_y + 46.0f - sidebar_scroll_offset_ + 20.0f;
         for (size_t i = 0; i < tabs_.size(); ++i) {
             const render::Rect row_rect{10.0f, ty, std::max(0.0f, layout_.sidebar_width - 20.0f), 26.0f};
             if (row_rect.contains(px, py)) {
@@ -2699,14 +2816,15 @@ UiShell::ResolvedDropTarget UiShell::resolve_drop_target(float px, float py, flo
 
         if (!mounts_.empty()) {
             ty += 12.0f + 20.0f;
-            const size_t max_mounts = std::min<size_t>(mounts_.size(), 5);
-            for (size_t i = 0; i < max_mounts; ++i) {
+            for (size_t i = 0; i < mounts_.size(); ++i) {
                 const render::Rect row_rect{10.0f, ty, std::max(0.0f, layout_.sidebar_width - 20.0f), 46.0f};
-                if (row_rect.contains(px, py)) {
+                if (mounts_[i].mounted && !mounts_[i].target.empty() && row_rect.contains(px, py)) {
                     res.valid = true;
                     res.is_trash = false;
                     res.target_dir = mounts_[i].target;
-                    res.label = mounts_[i].target == "/" ? "Root (/)" : mounts_[i].target.filename().string();
+                    res.label = !mounts_[i].label.empty()
+                                    ? mounts_[i].label
+                                    : (mounts_[i].target == "/" ? "Root (/)" : mounts_[i].target.filename().string());
                     res.highlight_rect = row_rect;
                     return res;
                 }
@@ -3594,11 +3712,21 @@ void UiShell::draw_sidebar(float x, float y, float w, float h) {
     }
     renderer_.draw_rect({x, y + 42.0f, w, 1.0f}, th.border_subtle);
 
+    const float sb_view_y = y + 43.0f;
+    const float sb_view_h = std::max(0.0f, h - 43.0f);
+    const float sb_content_h = sidebar_content_height();
+    const float max_sb_scroll = std::max(0.0f, sb_content_h - sb_view_h);
+    sidebar_scroll_offset_ = std::clamp(sidebar_scroll_offset_, 0.0f, max_sb_scroll);
+
+    renderer_.push_clip({x, sb_view_y, w, sb_view_h});
+    const bool pointer_in_body = !popup_.open && hover_x_ >= x && hover_x_ <= x + w &&
+                                 hover_y_ >= sb_view_y && hover_y_ <= y + h;
+
     // 2. Tabs Section
-    float ty = y + 46.0f;
+    float ty = y + 46.0f - sidebar_scroll_offset_;
     renderer_.draw_text("Tabs", x + 16.0f, ty + 12.0f, 11.0f, th.text_muted);
     const render::Rect add_btn{x + w - 28.0f, ty - 2.0f, 18.0f, 18.0f};
-    const bool add_hover = !popup_.open && add_btn.contains(hover_x_, hover_y_);
+    const bool add_hover = pointer_in_body && add_btn.contains(hover_x_, hover_y_);
     if (add_hover) {
         renderer_.draw_rect(add_btn, th.hover, 4.0f);
         hover_tooltip_ = "New tab (Ctrl+T)";
@@ -3611,28 +3739,30 @@ void UiShell::draw_sidebar(float x, float y, float w, float h) {
     for (size_t i = 0; i < tabs_.size(); ++i) {
         const bool active = (i == active_tab_);
         const render::Rect row_rect{x + 10.0f, ty, std::max(0.0f, w - 20.0f), 26.0f};
-        const bool hovered = !popup_.open && row_rect.contains(hover_x_, hover_y_);
-        if (active) {
-            renderer_.draw_rect(row_rect, th.selection, th.corner_radius);
-        } else if (hovered) {
-            renderer_.draw_rect(row_rect, th.hover, th.corner_radius);
-        }
+        if (ty + 26.0f >= sb_view_y && ty <= y + h) {
+            const bool hovered = pointer_in_body && row_rect.contains(hover_x_, hover_y_);
+            if (active) {
+                renderer_.draw_rect(row_rect, th.selection, th.corner_radius);
+            } else if (hovered) {
+                renderer_.draw_rect(row_rect, th.hover, th.corner_radius);
+            }
 
-        draw_folder_icon(x + 18.0f, ty + 7.5f, 12.5f, active ? th.accent : th.folder_tint);
-        std::string tab_label = tabs_[i].title;
-        if (tabs_[i].split_view) {
-            const std::string rtitle = tabs_[i].secondary.current_dir.filename().empty()
-                                           ? "/"
-                                           : tabs_[i].secondary.current_dir.filename().string();
-            tab_label += " | " + rtitle;
-        }
-        const float label_max = std::max(24.0f, w - (tabs_.size() > 1 ? 66.0f : 48.0f));
-        renderer_.draw_text(truncate_text(tab_label, label_max, 12.5f),
-                            x + 36.0f, ty + 17.0f, 12.5f,
-                            active ? th.text_primary : th.text_secondary);
+            draw_folder_icon(x + 18.0f, ty + 7.5f, 12.5f, active ? th.accent : th.folder_tint);
+            std::string tab_label = tabs_[i].title;
+            if (tabs_[i].split_view) {
+                const std::string rtitle = tabs_[i].secondary.current_dir.filename().empty()
+                                               ? "/"
+                                               : tabs_[i].secondary.current_dir.filename().string();
+                tab_label += " | " + rtitle;
+            }
+            const float label_max = std::max(24.0f, w - (tabs_.size() > 1 ? 66.0f : 48.0f));
+            renderer_.draw_text(truncate_text(tab_label, label_max, 12.5f),
+                                x + 36.0f, ty + 17.0f, 12.5f,
+                                active ? th.text_primary : th.text_secondary);
 
-        if (tabs_.size() > 1 && (hovered || active)) {
-            draw_vector_icon(renderer_, IconKind::Close, x + w - 21.0f, ty + 13.0f, 9.5f, th.text_muted);
+            if (tabs_.size() > 1 && (hovered || active)) {
+                draw_vector_icon(renderer_, IconKind::Close, x + w - 21.0f, ty + 13.0f, 9.5f, th.text_muted);
+            }
         }
         ty += 28.0f;
     }
@@ -3652,136 +3782,168 @@ void UiShell::draw_sidebar(float x, float y, float w, float h) {
             if (place.target != xdg_.user_dirs().home) nodes.push_back({3, place.target});
         }
         for (const auto& [depth, path] : nodes) {
-            if (ty + 24.0f > y + h) break;
-            const bool active = (cur == path);
-            const render::Rect row_rect{x + 8.0f, ty, std::max(0.0f, w - 16.0f), 25.0f};
-            const bool hovered = !popup_.open && row_rect.contains(hover_x_, hover_y_);
-            if (active) renderer_.draw_rect(row_rect, th.selection, th.corner_radius);
-            else if (hovered) renderer_.draw_rect(row_rect, th.hover, th.corner_radius);
+            if (ty + 25.0f >= sb_view_y && ty <= y + h) {
+                const bool active = (cur == path);
+                const render::Rect row_rect{x + 8.0f, ty, std::max(0.0f, w - 16.0f), 25.0f};
+                const bool hovered = pointer_in_body && row_rect.contains(hover_x_, hover_y_);
+                if (active) renderer_.draw_rect(row_rect, th.selection, th.corner_radius);
+                else if (hovered) renderer_.draw_rect(row_rect, th.hover, th.corner_radius);
 
-            const float ix = x + 14.0f + static_cast<float>(depth) * 12.0f;
-            draw_folder_icon(ix, ty + 6.5f, 12.5f, th.folder_tint);
-            const std::string lbl = is_trash_dir(path) ? "Trash" : (path == "/" ? "/" : path.filename().string());
-            renderer_.draw_text(truncate_text(lbl, std::max(24.0f, w - (ix - x) - 28.0f), 12.0f),
-                                ix + 18.0f, ty + 16.5f, 12.0f,
-                                active ? th.text_primary : th.text_secondary);
+                const float ix = x + 14.0f + static_cast<float>(depth) * 12.0f;
+                draw_folder_icon(ix, ty + 6.5f, 12.5f, th.folder_tint);
+                const std::string lbl = is_trash_dir(path) ? "Trash" : (path == "/" ? "/" : path.filename().string());
+                renderer_.draw_text(truncate_text(lbl, std::max(24.0f, w - (ix - x) - 28.0f), 12.0f),
+                                    ix + 18.0f, ty + 16.5f, 12.0f,
+                                    active ? th.text_primary : th.text_secondary);
+            }
             ty += 26.0f;
         }
-        renderer_.pop_clip();
-        return;
-    }
-
-    // 3. Places Section
-    renderer_.draw_text("Places", x + 16.0f, ty + 12.0f, 11.0f, th.text_muted);
-    ty += 20.0f;
-    for (const auto& place : build_places(xdg_.user_dirs(), xdg_)) {
-        if (ty + 26.0f > y + h) break;
-        const bool active = place.is_trash ? is_trash_dir(cur) : (cur == place.target);
-        const render::Rect row_rect{x + 10.0f, ty, std::max(0.0f, w - 20.0f), 26.0f};
-        const bool hovered = !popup_.open && row_rect.contains(hover_x_, hover_y_);
-        if (active) {
-            renderer_.draw_rect(row_rect, th.selection, th.corner_radius);
-        } else if (hovered) {
-            renderer_.draw_rect(row_rect, th.hover, th.corner_radius);
+    } else {
+        // 3. Places Section
+        if (ty + 20.0f >= sb_view_y && ty <= y + h) {
+            renderer_.draw_text("Places", x + 16.0f, ty + 12.0f, 11.0f, th.text_muted);
         }
-        render::Color place_col = th.text_secondary;
-        if (active) {
-            place_col = th.accent;
-        } else if (place.is_trash) {
-            place_col = cached_trash_count_ > 0 ? th.danger : mix_color(th.text_secondary, th.danger, 0.35f);
-        } else {
-            switch (place.icon) {
-                case IconKind::Home: place_col = mix_color(th.accent, th.text_primary, 0.15f); break;
-                case IconKind::Monitor: place_col = render::Color::from_hex(0x64B5F6FF); break;
-                case IconKind::Document: place_col = render::Color::from_hex(0x7CC4FAFF); break;
-                case IconKind::Download: place_col = render::Color::from_hex(0x3FB984FF); break;
-                case IconKind::Image: place_col = render::Color::from_hex(0x2EC4B6FF); break;
-                case IconKind::Music: place_col = render::Color::from_hex(0xF472B6FF); break;
-                case IconKind::Video: place_col = render::Color::from_hex(0xA78BFAFF); break;
-                default: break;
-            }
-        }
-        draw_vector_icon(renderer_, place.icon, x + 23.0f, ty + 13.0f, 15.0f, place_col);
-
-        float right_reserve = 50.0f;
-        if (place.is_trash) {
-            const render::Rect trash_menu_btn{x + w - 32.0f, ty + 3.0f, 20.0f, 20.0f};
-            if (hovered || active) {
-                const bool mhov = !popup_.open && trash_menu_btn.contains(hover_x_, hover_y_);
-                if (mhov) {
-                    renderer_.draw_rect(trash_menu_btn, th.elevated_bg, 4.0f);
-                    hover_tooltip_ = "Trash menu (Empty Trash)";
-                    hover_tooltip_anchor_ = trash_menu_btn;
-                }
-                draw_vector_icon(renderer_, IconKind::DotsVertical,
-                                 trash_menu_btn.x + trash_menu_btn.w * 0.5f,
-                                 trash_menu_btn.y + trash_menu_btn.h * 0.5f,
-                                 12.0f, mhov ? th.text_primary : th.text_muted);
-                right_reserve = 74.0f;
-            }
-            if (cached_trash_count_ > 0) {
-                const std::string cnt = std::to_string(cached_trash_count_);
-                const float cw = renderer_.measure_text(cnt, 10.5f, true);
-                const float bw = std::max(18.0f, std::ceil(cw) + 10.0f);
-                const float bx = (hovered || active) ? (x + w - 36.0f - bw) : (x + w - 16.0f - bw);
-                renderer_.draw_rect({bx, ty + 5.0f, bw, 16.0f}, with_alpha(th.danger, 0.2f), 8.0f);
-                renderer_.draw_text(cnt, bx + std::round((bw - cw) * 0.5f), ty + 16.5f, 10.5f, th.danger, true);
-                right_reserve = std::max(right_reserve, (x + w - bx) + 46.0f);
-            }
-        }
-
-        renderer_.draw_text(truncate_text(place.label, std::max(24.0f, w - right_reserve), 12.5f),
-                            x + 39.0f, ty + 17.0f, 12.5f,
-                            (active || hovered) ? th.text_primary : th.text_secondary);
-        ty += 28.0f;
-    }
-
-    // 4. Devices Section
-    if (!mounts_.empty() && ty + 64.0f < y + h) {
-        renderer_.draw_rect({x + 12.0f, ty + 4.0f, std::max(0.0f, w - 24.0f), 1.0f}, th.border_subtle);
-        ty += 12.0f;
-        renderer_.draw_text("Devices", x + 16.0f, ty + 12.0f, 11.0f, th.text_muted);
         ty += 20.0f;
-        const size_t max_mounts = std::min<size_t>(mounts_.size(), 5);
-        for (size_t i = 0; i < max_mounts; ++i) {
-            if (ty + 46.0f > y + h) break;
-            const auto& m = mounts_[i];
-            const bool active = (cur == m.target);
-            const render::Rect row_rect{x + 10.0f, ty, std::max(0.0f, w - 20.0f), 46.0f};
-            const bool hovered = !popup_.open && row_rect.contains(hover_x_, hover_y_);
-            if (active) renderer_.draw_rect(row_rect, th.selection, th.corner_radius);
-            else if (hovered) renderer_.draw_rect(row_rect, th.hover, th.corner_radius);
+        for (const auto& place : build_places(xdg_.user_dirs(), xdg_)) {
+            if (ty + 26.0f >= sb_view_y && ty <= y + h) {
+                const bool active = place.is_trash ? is_trash_dir(cur) : (cur == place.target);
+                const render::Rect row_rect{x + 10.0f, ty, std::max(0.0f, w - 20.0f), 26.0f};
+                const bool hovered = pointer_in_body && row_rect.contains(hover_x_, hover_y_);
+                if (active) {
+                    renderer_.draw_rect(row_rect, th.selection, th.corner_radius);
+                } else if (hovered) {
+                    renderer_.draw_rect(row_rect, th.hover, th.corner_radius);
+                }
+                render::Color place_col = th.text_secondary;
+                if (active) {
+                    place_col = th.accent;
+                } else if (place.is_trash) {
+                    place_col = cached_trash_count_ > 0 ? th.danger : mix_color(th.text_secondary, th.danger, 0.35f);
+                } else {
+                    switch (place.icon) {
+                        case IconKind::Home: place_col = mix_color(th.accent, th.text_primary, 0.15f); break;
+                        case IconKind::Monitor: place_col = render::Color::from_hex(0x64B5F6FF); break;
+                        case IconKind::Document: place_col = render::Color::from_hex(0x7CC4FAFF); break;
+                        case IconKind::Download: place_col = render::Color::from_hex(0x3FB984FF); break;
+                        case IconKind::Image: place_col = render::Color::from_hex(0x2EC4B6FF); break;
+                        case IconKind::Music: place_col = render::Color::from_hex(0xF472B6FF); break;
+                        case IconKind::Video: place_col = render::Color::from_hex(0xA78BFAFF); break;
+                        default: break;
+                    }
+                }
+                draw_vector_icon(renderer_, place.icon, x + 23.0f, ty + 13.0f, 15.0f, place_col);
 
-            draw_vector_icon(renderer_, IconKind::HardDrive, x + 23.0f, ty + 13.0f, 14.5f,
-                             active ? th.accent : th.text_secondary);
-            const std::string mount_label =
-                m.target == "/" ? "Root (/)" : m.target.filename().string();
-            renderer_.draw_text(truncate_text(mount_label, std::max(24.0f, w - 50.0f), 12.0f),
-                                x + 37.0f, ty + 17.0f, 12.0f,
-                                (active || hovered) ? th.text_primary : th.text_secondary);
+                float right_reserve = 50.0f;
+                if (place.is_trash) {
+                    const render::Rect trash_menu_btn{x + w - 32.0f, ty + 3.0f, 20.0f, 20.0f};
+                    if (hovered || active) {
+                        const bool mhov = pointer_in_body && trash_menu_btn.contains(hover_x_, hover_y_);
+                        if (mhov) {
+                            renderer_.draw_rect(trash_menu_btn, th.elevated_bg, 4.0f);
+                            hover_tooltip_ = "Trash menu (Empty Trash)";
+                            hover_tooltip_anchor_ = trash_menu_btn;
+                        }
+                        draw_vector_icon(renderer_, IconKind::DotsVertical,
+                                         trash_menu_btn.x + trash_menu_btn.w * 0.5f,
+                                         trash_menu_btn.y + trash_menu_btn.h * 0.5f,
+                                         12.0f, mhov ? th.text_primary : th.text_muted);
+                        right_reserve = 74.0f;
+                    }
+                    if (cached_trash_count_ > 0) {
+                        const std::string cnt = std::to_string(cached_trash_count_);
+                        const float cw = renderer_.measure_text(cnt, 10.5f, true);
+                        const float bw = std::max(18.0f, std::ceil(cw) + 10.0f);
+                        const float bx = (hovered || active) ? (x + w - 36.0f - bw) : (x + w - 16.0f - bw);
+                        renderer_.draw_rect({bx, ty + 5.0f, bw, 16.0f}, with_alpha(th.danger, 0.2f), 8.0f);
+                        renderer_.draw_text(cnt, bx + std::round((bw - cw) * 0.5f), ty + 16.5f, 10.5f, th.danger, true);
+                        right_reserve = std::max(right_reserve, (x + w - bx) + 46.0f);
+                    }
+                }
 
-            const float bar_x = x + 37.0f;
-            const float bar_w = std::max(30.0f, w - 55.0f);
-            const float pct = m.total_bytes > 0
-                                  ? std::clamp(static_cast<float>(m.used_bytes) / static_cast<float>(m.total_bytes), 0.0f, 1.0f)
-                                  : 0.0f;
-            renderer_.draw_rect({bar_x, ty + 24.0f, bar_w, 4.0f}, th.border, 2.0f);
-            if (pct > 0.01f) {
-                renderer_.draw_rect({bar_x, ty + 24.0f, std::max(4.0f, bar_w * pct), 4.0f},
-                                    pct > 0.85f ? th.warning : th.accent, 2.0f);
+                renderer_.draw_text(truncate_text(place.label, std::max(24.0f, w - right_reserve), 12.5f),
+                                    x + 39.0f, ty + 17.0f, 12.5f,
+                                    (active || hovered) ? th.text_primary : th.text_secondary);
             }
+            ty += 28.0f;
+        }
 
-            renderer_.draw_text(m.fs_type, bar_x, ty + 40.0f, 10.0f, th.text_muted, true);
-            const std::string cap = format_drive_gb(m.used_bytes) + " / " + format_drive_gb(m.total_bytes);
-            const float cap_w = renderer_.measure_text(cap, 10.0f, true);
-            if (bar_x + cap_w + 36.0f < x + w - 12.0f) {
-                renderer_.draw_text(cap, bar_x + bar_w - cap_w, ty + 40.0f, 10.0f, th.text_muted, true);
+        // 4. Devices Section (all detected mounted & unmounted storage devices)
+        if (!mounts_.empty()) {
+            if (ty + 32.0f >= sb_view_y && ty <= y + h) {
+                renderer_.draw_rect({x + 12.0f, ty + 4.0f, std::max(0.0f, w - 24.0f), 1.0f}, th.border_subtle);
+                renderer_.draw_text("Devices", x + 16.0f, ty + 24.0f, 11.0f, th.text_muted);
             }
+            ty += 32.0f;
+            for (size_t i = 0; i < mounts_.size(); ++i) {
+                if (ty + 46.0f >= sb_view_y && ty <= y + h) {
+                    const auto& m = mounts_[i];
+                    const bool active = m.mounted && !m.target.empty() && (cur == m.target);
+                    const render::Rect row_rect{x + 10.0f, ty, std::max(0.0f, w - 20.0f), 46.0f};
+                    const bool hovered = pointer_in_body && row_rect.contains(hover_x_, hover_y_);
+                    if (active) renderer_.draw_rect(row_rect, th.selection, th.corner_radius);
+                    else if (hovered) renderer_.draw_rect(row_rect, th.hover, th.corner_radius);
 
-            ty += 52.0f;
+                    if (hovered) {
+                        hover_tooltip_ = m.mounted
+                                             ? (m.target.string() + " (" + m.device + ")")
+                                             : ("Click to mount " + m.device);
+                        hover_tooltip_anchor_ = row_rect;
+                    }
+
+                    const render::Color icon_col =
+                        active ? th.accent : (m.mounted ? th.text_secondary : th.text_muted);
+                    draw_vector_icon(renderer_, IconKind::HardDrive, x + 23.0f, ty + 13.0f, 14.5f, icon_col);
+
+                    const std::string mount_label =
+                        !m.label.empty()
+                            ? m.label
+                            : (m.target == "/" ? "Root (/)"
+                                               : (!m.target.empty() ? m.target.filename().string() : m.device));
+                    const render::Color label_col =
+                        (active || hovered) ? th.text_primary
+                                            : (m.mounted ? th.text_secondary : th.text_muted);
+                    renderer_.draw_text(truncate_text(mount_label, std::max(24.0f, w - 50.0f), 12.0f),
+                                        x + 37.0f, ty + 17.0f, 12.0f, label_col);
+
+                    const float bar_x = x + 37.0f;
+                    const float bar_w = std::max(30.0f, w - 55.0f);
+                    renderer_.draw_rect({bar_x, ty + 24.0f, bar_w, 4.0f},
+                                        m.mounted ? th.border : with_alpha(th.border, 0.45f), 2.0f);
+                    if (m.mounted && m.total_bytes > 0) {
+                        const float pct = std::clamp(
+                            static_cast<float>(m.used_bytes) / static_cast<float>(m.total_bytes), 0.0f, 1.0f);
+                        if (pct > 0.01f) {
+                            renderer_.draw_rect({bar_x, ty + 24.0f, std::max(4.0f, bar_w * pct), 4.0f},
+                                                pct > 0.85f ? th.warning : th.accent, 2.0f);
+                        }
+                    }
+
+                    const std::string left_meta = m.mounted ? m.fs_type : (m.fs_type + " · Unmounted");
+                    const std::string cap = m.mounted
+                                                ? (format_drive_gb(m.used_bytes) + " / " + format_drive_gb(m.total_bytes))
+                                                : (m.total_bytes > 0 ? format_drive_gb(m.total_bytes) : "");
+                    const float cap_w = cap.empty() ? 0.0f : renderer_.measure_text(cap, 10.0f, true);
+                    const float left_max_w = std::max(24.0f, bar_w - (cap_w > 0.0f ? cap_w + 8.0f : 0.0f));
+                    renderer_.draw_text(truncate_text(left_meta, left_max_w, 10.0f, true),
+                                        bar_x, ty + 40.0f, 10.0f, th.text_muted, true);
+                    if (!cap.empty() && bar_x + cap_w + 32.0f < x + w - 12.0f) {
+                        renderer_.draw_text(cap, bar_x + bar_w - cap_w, ty + 40.0f, 10.0f, th.text_muted, true);
+                    }
+                }
+                ty += 52.0f;
+            }
         }
     }
 
+    // Subtle sidebar scrollbar thumb when content overflows
+    if (max_sb_scroll > 0.5f && sb_view_h > 24.0f) {
+        const float thumb_h = std::max(24.0f, sb_view_h * (sb_view_h / std::max(sb_view_h, sb_content_h)));
+        const float frac = std::clamp(sidebar_scroll_offset_ / max_sb_scroll, 0.0f, 1.0f);
+        const float thumb_y = sb_view_y + 4.0f + frac * std::max(0.0f, sb_view_h - thumb_h - 8.0f);
+        renderer_.draw_rect({x + w - 5.0f, thumb_y, 3.0f, thumb_h}, with_alpha(th.text_muted, 0.35f), 1.5f);
+    }
+
+    renderer_.pop_clip();
     renderer_.pop_clip();
 }
 

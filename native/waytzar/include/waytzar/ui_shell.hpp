@@ -104,6 +104,7 @@ public:
     void handle_drag_hover(const wayland::DragHoverEvent& ev);
     void handle_drop(const wayland::DropEvent& ev);
     void reload_active_directory();
+    void refresh_mounts();
 
     void toggle_split_view();       // F3 (Dolphin)
     void toggle_terminal_drawer();  // F4 (Dolphin embedded PTY)
@@ -125,6 +126,8 @@ private:
     std::vector<size_t> filtered_entry_indices(const PaneState& pane) const;
     DragTarget hit_test_splitter(float px, float py, float win_w, float win_h) const;
     void navigate_to(PaneState& pane, const std::filesystem::path& target);
+    void activate_mount(size_t mount_idx);
+    float sidebar_content_height() const;
     void sort_entries(PaneState& pane);
     void draw_command_bar(float width);
     void draw_breadcrumb_bar(float width);
@@ -155,6 +158,7 @@ private:
     void open_entry_context_menu(float x, float y, size_t entry_idx);
     void open_background_context_menu(float x, float y);
     void open_trash_sidebar_menu(float x, float y);
+    void open_device_sidebar_menu(float x, float y, size_t mount_idx);
     void clamp_popup_menu(float win_w, float win_h);
     void execute_menu_action(const std::string& id);
     void create_new_tab(const std::filesystem::path& dir_override = {});
@@ -211,6 +215,7 @@ private:
     std::vector<std::filesystem::path> drag_paths_;
     float hover_x_{-1.0f};
     float hover_y_{-1.0f};
+    float sidebar_scroll_offset_{0.0f};
     uint64_t last_click_ms_{0};
     size_t last_click_idx_{static_cast<size_t>(-1)};
     bool last_click_secondary_{false};
